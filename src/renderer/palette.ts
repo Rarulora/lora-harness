@@ -4,12 +4,13 @@ import { openSession } from './actions';
 import { h } from './dom';
 import { ago } from './format';
 import { statusMark } from './status';
-import { findAccount, sessionTitle, store, t } from './store';
+import { findAccount, inMode, sessionTitle, store, t } from './store';
 
 const MAX_RESULTS = 60;
 
 function results(query: string): SessionView[] {
   return store.app.sessions
+    .filter(inMode)
     .filter((session) =>
       query
         ? matchesWords(query, [session.title, session.cwd, session.branch, findAccount(session.accountId)?.name ?? ''])

@@ -1,25 +1,34 @@
-import { closeTab, focusTerminal, newSession } from './actions';
+import { closeTab, focusTerminal, newSession, setCodeMode } from './actions';
 import { isDialogOpen, settingsDialog } from './dialogs';
-import { activeTab, cycleTab } from './layout';
+import { type Side, activeTab, cycleTab, focusSide } from './layout';
 import { togglePalette } from './palette';
 import { focusSearch } from './sidebar';
 import { store } from './store';
-import { switchSplit } from './workspace';
+import { showAll, switchSplit } from './workspace';
+
+const ARROWS: Record<string, Side> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom' };
 
 /** Runs before the terminal sees the key, so these work while Claude Code has the keyboard. */
 function onKeydown(event: KeyboardEvent): void {
-  if (!event.ctrlKey || event.altKey || event.metaKey) return;
+  const side = ARROWS[event.key];
+  if (!event.ctrlKey || event.metaKey || (event.altKey && !side)) return;
   const key = event.key.toLowerCase();
   let run: (() => void) | null = null;
 
-  if (event.key === 'Tab') {
+  if (event.altKey) {
+    run = () => {
+      store.layout = focusSide(store.layout, side!);
+      focusTerminal();
+    };
+  } else if (event.key === 'Tab') {
     run = () => {
       store.layout = cycleTab(store.layout, event.shiftKey ? -1 : 1);
       focusTerminal();
     };
   } else if (!event.shiftKey && key === 't') run = () => void newSession();
   else if (!event.shiftKey && key === 'k') run = togglePalette;
-  else if (!event.shiftKey && event.code === 'Backslash') run = switchSplit;
+  else if (event.code === 'Backslash') run = event.shiftKey ? showAll : switchSplit;
+  else if (event.shiftKey && key === 'm') run = () => setCodeMode(!store.app.settings.codeMode);
   else if (!event.shiftKey && key === ',') run = () => void settingsDialog();
   else if (event.shiftKey && key === 'f') run = focusSearch;
   else if (event.shiftKey && key === 'w') run = () => void closeTab(activeTab(store.layout) ?? '');

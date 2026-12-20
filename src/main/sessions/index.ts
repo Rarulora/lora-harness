@@ -20,7 +20,7 @@ export interface IndexedSession {
 const TRANSCRIPT = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 const RESCAN_MS = 60_000;
 const WATCH_DEBOUNCE_MS = 400;
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 export const sessionKey = (accountId: string, sessionId: string) => `${accountId}:${sessionId}`;
 

@@ -1,6 +1,6 @@
 import type { OpenTabRequest } from '../shared/types';
 import { addAccountDialog, confirmDialog, confirmOpenLive, newSessionDialog, promptDialog } from './dialogs';
-import { activeTab, addTab, openBeside, removeTab, selectTab } from './layout';
+import { type Placement, activeTab, place, removeTab, replaceTab, selectTab } from './layout';
 import { type UiTab, findAccount, findSession, render, sessionTitle, store, t, tabTitle } from './store';
 import { TerminalView } from './terminal-view';
 import { toast } from './toast';
@@ -15,24 +15,25 @@ export function focusTerminal(): void {
   setTimeout(() => views.get(activeTab(store.layout) ?? '')?.focus());
 }
 
-export function showTab(tabId: string, beside = false): void {
-  store.layout = beside ? openBeside(store.layout, tabId) : selectTab(store.layout, tabId);
+export function showTab(tabId: string, placement: Placement = 'tab'): void {
+  store.layout = place(store.layout, tabId, placement);
   focusTerminal();
 }
 
 /** The size the new terminal will have, measured in its place before Claude Code starts. */
-function measure(view: TerminalView): { cols: number; rows: number } {
-  const pane = document.querySelector<HTMLElement>('.pane.focused .pane-body') ?? document.querySelector<HTMLElement>('.pane-body');
-  return view.attach(pane ?? document.getElementById('panes')!);
+function measure(view: TerminalView, tabId: string): { cols: number; rows: number } {
+  const body = document.querySelector<HTMLElement>(`.pane[data-tab="${tabId}"] .pane-body`);
+  // A tab without a visible pane gets its real size as soon as it is shown.
+  return body?.clientWidth ? view.attach(body) : { cols: 120, rows: 30 };
 }
 
 async function launch(
   request: Pick<OpenTabRequest, 'accountId' | 'kind' | 'sessionId' | 'cwd'>,
-  { beside = false, reuse }: { beside?: boolean; reuse?: UiTab } = {},
+  { placement = 'tab', reuse }: { placement?: Placement; reuse?: UiTab } = {},
 ): Promise<void> {
   const tabId = crypto.randomUUID();
   const { accountId, kind, sessionId } = request;
-  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, cwd: request.cwd };
+  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, restored: false, cwd: request.cwd };
   const before = store.layout;
   store.tabs.set(tabId, tab);
   views.set(
@@ -43,22 +44,20 @@ async function launch(
       render();
     }),
   );
-  if (beside) store.layout = openBeside({ ...store.layout, tabs: [...store.layout.tabs, tabId] }, tabId);
-  else if (reuse) {
-    const swap = (id: string | null) => (id === reuse.id ? tabId : id);
-    const { tabs, panes } = store.layout;
-    store.layout = { ...store.layout, tabs: tabs.map((id) => swap(id)!), panes: [swap(panes[0]), swap(panes[1])] };
+  if (reuse) {
+    store.layout = replaceTab(store.layout, reuse.id, tabId);
     dropTab(reuse.id);
-  } else store.layout = addTab(store.layout, tabId);
+  } else store.layout = place(store.layout, tabId, placement);
+  const placed = store.layout;
   focusTerminal();
   await new Promise(requestAnimationFrame);
 
   const view = views.get(tabId);
   if (!view) return;
-  const result = await window.lora.openTab({ ...request, tabId, ...measure(view) });
+  const result = await window.lora.openTab({ ...request, tabId, ...measure(view, tabId) });
   if (!result.ok) {
     dropTab(tabId);
-    store.layout = reuse ? removeTab(store.layout, tabId) : before;
+    store.layout = !reuse && store.layout === placed ? before : removeTab(store.layout, tabId);
     toast(t(`error.${result.error}`));
     render();
     return;
@@ -68,27 +67,34 @@ async function launch(
 }
 
 /** Opens a session where it left off, or shows its tab when it is already open. */
-export async function openSession(key: string, beside = false): Promise<void> {
+export async function openSession(key: string, placement: Placement = 'tab'): Promise<void> {
   const session = findSession(key);
   if (!session) return;
-  if (session.tabId && store.tabs.has(session.tabId)) return showTab(session.tabId, beside);
+  if (session.tabId && store.tabs.has(session.tabId)) return showTab(session.tabId, placement);
   const opening = [...store.tabs.values()].find((tab) => tab.sessionKey === key);
-  if (opening && !opening.exited) return showTab(opening.id, beside);
+  if (opening && !opening.exited) return showTab(opening.id, placement);
   if (session.live && !(await confirmOpenLive(session))) return;
+  if (opening && placement !== 'tab') store.layout = place(store.layout, opening.id, placement);
   await launch(
     { accountId: session.accountId, kind: 'session', sessionId: session.id },
-    { beside, ...(opening && !beside && { reuse: opening }) },
+    { placement, ...(opening && { reuse: opening }) },
   );
 }
 
-export async function newSession(accountId?: string): Promise<void> {
+export interface NewSessionOptions {
+  accountId?: string | undefined;
+  cwd?: string | undefined;
+  placement?: Placement;
+}
+
+export async function newSession({ accountId, cwd, placement = 'tab' }: NewSessionOptions = {}): Promise<void> {
   if (!store.app.accounts.length) return addAccount();
   const current = focusedTab();
-  const cwd = findSession(current?.sessionKey ?? null)?.cwd;
-  const choice = await newSessionDialog({ accountId: accountId ?? current?.accountId, cwd });
+  const folder = cwd ?? findSession(current?.sessionKey ?? null)?.cwd;
+  const choice = await newSessionDialog({ accountId: accountId ?? current?.accountId, cwd: folder });
   if (!choice) return;
   if (findAccount(choice.accountId)?.signedIn === false) return signIn(choice.accountId);
-  await launch({ accountId: choice.accountId, kind: 'session', cwd: choice.cwd });
+  await launch({ accountId: choice.accountId, kind: 'session', cwd: choice.cwd }, { placement });
 }
 
 export const signIn = (accountId: string): Promise<void> => launch({ accountId, kind: 'login' });
@@ -106,7 +112,31 @@ export async function resumeTab(tab: UiTab): Promise<void> {
     if (!tab.cwd) return toast(t('error.session-missing'));
     return launch({ accountId: tab.accountId, kind: 'session', cwd: tab.cwd }, { reuse: tab });
   }
+  // Right after a session ends here it can still look open, so only ask about tabs from an earlier run.
+  if (tab.restored && session.live && !(await confirmOpenLive(session))) return;
   await launch({ accountId: session.accountId, kind: 'session', sessionId: session.id }, { reuse: tab });
+}
+
+/** Starts every tab that came back from the last run, except sessions that run in another window. */
+export async function resumeAll(): Promise<void> {
+  for (const tab of [...store.tabs.values()]) {
+    if (tab.restored && !findSession(tab.sessionKey)?.live) await resumeTab(tab);
+  }
+}
+
+/** Forgets tabs of the last run whose session is gone. */
+export function dropMissingTabs(): void {
+  for (const tab of [...store.tabs.values()]) {
+    if (!tab.restored || (findSession(tab.sessionKey) && findAccount(tab.accountId))) continue;
+    store.layout = removeTab(store.layout, tab.id);
+    dropTab(tab.id);
+  }
+}
+
+export function setCodeMode(codeMode: boolean): void {
+  store.app.settings = { ...store.app.settings, codeMode };
+  render();
+  void window.lora.updateSettings({ codeMode });
 }
 
 function dropTab(tabId: string): void {

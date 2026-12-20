@@ -8,6 +8,7 @@ export interface ClaudeConfig {
   signedIn: boolean;
   /** Opaque id, used only to tell that two folders are signed in to the same account. */
   identity: string | null;
+  email: string | null;
   cachedUsage: unknown;
 }
 
@@ -18,7 +19,7 @@ export function configFilePath(account: Pick<Account, 'configDir' | 'isDefault'>
     : join(account.configDir, '.claude.json');
 }
 
-const missing: ClaudeConfig = { signedIn: false, identity: null, cachedUsage: null };
+const missing: ClaudeConfig = { signedIn: false, identity: null, email: null, cachedUsage: null };
 
 export class ClaudeConfigReader {
   private readonly cache = new Map<string, { stamp: string; config: ClaudeConfig }>();
@@ -40,6 +41,7 @@ export class ClaudeConfigReader {
     const config: ClaudeConfig = {
       signedIn: login !== null,
       identity: typeof login?.accountUuid === 'string' ? login.accountUuid : null,
+      email: typeof login?.emailAddress === 'string' ? login.emailAddress : null,
       cachedUsage: json.cachedUsageUtilization ?? null,
     };
     this.cache.set(path, { stamp, config });

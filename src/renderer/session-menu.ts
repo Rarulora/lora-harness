@@ -1,0 +1,54 @@
+import { closeTab, deleteSession, focusTerminal, newSession, openSession, renameSession, resumeTab, showTab } from './actions';
+import { hidePane, paneTabs, toggleZoom, visibleTabs } from './layout';
+import type { MenuItem } from './menu';
+import type { SessionView } from '../shared/types';
+import { findSession, store, t } from './store';
+
+const common = ({ key, pinned, archived }: SessionView): MenuItem[] => [
+  { label: t('session.rename'), run: () => void renameSession(key) },
+  { label: t(pinned ? 'session.unpin' : 'session.pin'), run: () => void window.lora.setPinned(key, !pinned) },
+  { label: t(archived ? 'session.unarchive' : 'session.archive'), run: () => void window.lora.setArchived(key, !archived) },
+  { label: t('session.openFolder'), run: () => void window.lora.openFolder(key) },
+];
+
+/** The menu of a session in the list. */
+export function sessionMenu(session: SessionView): (MenuItem | null)[] {
+  const { key } = session;
+  return [
+    { label: t('session.open'), run: () => void openSession(key) },
+    { label: t('session.openSide'), run: () => void openSession(key, 'beside') },
+    null,
+    ...common(session),
+    null,
+    { label: t('session.delete'), danger: true, disabled: session.live, run: () => void deleteSession(key) },
+  ];
+}
+
+/** The menu of a tab, both in the tab bar and on the title of its pane. */
+export function tabMenu(tabId: string): (MenuItem | null)[] {
+  const tab = store.tabs.get(tabId);
+  if (!tab) return [];
+  const { layout } = store;
+  const session = findSession(tab.sessionKey);
+  const panes = paneTabs(layout);
+  const cwd = session?.cwd || tab.cwd;
+  const beside = (side: 'right' | 'bottom') => () => void newSession({ accountId: tab.accountId, cwd, placement: { target: tabId, side } });
+  const zoomed = layout.zoomed === tabId;
+  const change = (next: typeof layout) => () => {
+    store.layout = next;
+    focusTerminal();
+  };
+  return [
+    ...(tab.exited ? [{ label: t('tab.resume'), run: () => void resumeTab(tab) }] : []),
+    { label: t(zoomed ? 'pane.unzoom' : 'pane.zoom'), disabled: panes.length < 2, run: change(toggleZoom(layout, tabId)) },
+    panes.includes(tabId)
+      ? { label: t('pane.hide'), disabled: panes.length < 2, run: change(hidePane(layout, tabId)) }
+      : { label: t('session.openSide'), disabled: visibleTabs(layout).length === 0, run: () => showTab(tabId, 'beside') },
+    null,
+    { label: t('pane.newRight'), disabled: !panes.includes(tabId), run: beside('right') },
+    { label: t('pane.newBelow'), disabled: !panes.includes(tabId), run: beside('bottom') },
+    null,
+    ...(session ? [...common(session), null] : []),
+    { label: t('tab.close'), run: () => void closeTab(tabId) },
+  ];
+}

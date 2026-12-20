@@ -19,6 +19,7 @@ const account = (id: string, reading: AccountLimits, signedIn = true): AccountVi
   configDir: id,
   isDefault: false,
   signedIn,
+  email: null,
   limits: reading,
 });
 
@@ -89,7 +90,7 @@ describe('LimitsService', () => {
   const create = (runUsage = vi.fn(async (): Promise<string | null> => null)) => {
     const service = new LimitsService({
       accounts: () => [one],
-      readConfig: async () => ({ signedIn: true, identity: 'me', cachedUsage: null }),
+      readConfig: async () => ({ signedIn: true, identity: 'me', email: null, cachedUsage: null }),
       runUsage,
       onChange: () => undefined,
     });

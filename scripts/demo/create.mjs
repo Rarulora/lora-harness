@@ -27,15 +27,16 @@ export function createDemo(root, { language = 'en' } = {}) {
       accountUuid: identity,
       utilization: { five_hour: read(usage.fiveHour), seven_day: read(usage.weekly) },
     };
-    write(configFile, JSON.stringify({ oauthAccount: { accountUuid: identity }, ...(usage && { cachedUsageUtilization }) }));
+    write(configFile, JSON.stringify({ oauthAccount: { accountUuid: identity, emailAddress: `${identity.slice(5)}@demo.example` }, ...(usage && { cachedUsageUtilization }) }));
   };
 
-  const session = (folder, project, title, hoursAgo, branch, words, id) => {
+  const session = (folder, project, title, hoursAgo, branch, words, { id, codeMode = false } = {}) => {
     const cwd = join(root, 'code', project);
     mkdirSync(cwd, { recursive: true });
     const sessionId = id ?? `20000000-0000-4000-8000-0000000000${count++}`;
     const common = { cwd, sessionId, gitBranch: branch, timestamp: new Date(now - hoursAgo * HOUR).toISOString() };
     const lines = [
+      ...(codeMode ? [{ type: 'repl-mode', replMode: true, sessionId }] : []),
       { type: 'user', message: { role: 'user', content: words }, ...common },
       { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `Working on it: ${title}` }] }, ...common },
       { type: 'ai-title', aiTitle: title, sessionId },
@@ -57,11 +58,14 @@ export function createDemo(root, { language = 'en' } = {}) {
   session('.claude', 'recipe-site', 'Dark mode for recipe pages', 3, 'dark-mode', 'Add a dark theme');
   session('.claude', 'recipe-site', 'Faster image loading', 26, 'main', 'Images load slowly on phones');
   session('.claude', 'dotfiles', 'Clean up the shell profile', 75, 'main', 'Remove what I no longer use');
-  session('.claude-work', 'shop-api', 'Coupon bug in cart total', 0, 'fix/cart-total', 'The cart total is wrong', demoIds.cart);
+  session('.claude-work', 'shop-api', 'Coupon bug in cart total', 0, 'fix/cart-total', 'The cart total is wrong', { id: demoIds.cart });
   session('.claude-work', 'shop-api', 'Rate limits for public endpoints', 5, 'feat/rate-limit', 'Protect the endpoints with a token bucket');
   session('.claude-work', 'shop-api', 'Upgrade the payment client', 28, 'main', 'Move to the new client');
-  session('.claude-work', 'reports', 'CSV export for monthly report', 0.1, 'csv-export', 'Add a CSV export', demoIds.export);
+  session('.claude-work', 'reports', 'CSV export for monthly report', 0.1, 'csv-export', 'Add a CSV export', { id: demoIds.export });
   session('.claude-work', 'reports', 'Wrong month in the report header', 50, 'main', 'The header shows the previous month');
+  session('.claude', 'shop-api', 'Review the order history page', 7, 'feat/orders', 'Look at the new page');
+  session('.claude', 'recipe-site', 'Convert recipes to metric', 4, 'metric', 'Convert every recipe', { codeMode: true });
+  session('.claude-work', 'shop-api', 'Rename fields in all endpoints', 2, 'rename', 'Rename the fields everywhere', { codeMode: true });
   session('.claude-client', 'landing-page', 'Contact form validation', 9, 'forms', 'Validate the form before sending');
 
   const bin = join(root, 'bin');

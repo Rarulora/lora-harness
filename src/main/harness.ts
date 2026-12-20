@@ -12,6 +12,7 @@ import type {
   SessionView,
   Settings,
 } from '../shared/types';
+import { updatedFrom } from '../shared/whats-new';
 import { ClaudeConfigReader, configFilePath } from './accounts/config-file';
 import { discoverAccounts } from './accounts/discovery';
 import { AccountService } from './accounts/service';
@@ -28,6 +29,7 @@ import { StatusTracker, statusFromHook } from './sessions/status';
 import { claudeEnv, commandFor, findClaude, launchArgs } from './terminal/claude-cli';
 import { type Tab, TerminalManager } from './terminal/manager';
 import { isDirectory, isFile } from './util/fs';
+import { type UpdateFeed, Updates } from './updates';
 import { JsonStore } from './util/json-store';
 
 const LIVE_POLL_MS = 1_500;
@@ -38,8 +40,10 @@ const ATTENTION_DELAY_MS = 900;
 export const defaultSettings: Settings = {
   language: 'en',
   remoteControl: true,
+  codeMode: false,
   notifications: true,
   fontSize: 14,
+  updateChecks: true,
   claudePath: '',
 };
 
@@ -59,6 +63,8 @@ export interface HarnessUi {
   isFocused(): boolean;
   notify(session: SessionView, account: Account, status: SessionStatus): void;
   trash(path: string): Promise<void>;
+  /** A session that was to start in Code Mode runs without it. */
+  codeModeMissing(): void;
 }
 
 interface TabContext {
@@ -69,6 +75,9 @@ interface TabContext {
 /** Connects the modules: accounts, limits, sessions, hooks and terminals. */
 export class Harness {
   readonly accounts: AccountService;
+  readonly updates: Updates;
+  private readonly news: JsonStore<{ seenVersion: string }>;
+  private updatedFrom: string | null;
   private readonly settings: JsonStore<Settings>;
   private readonly configs = new ClaudeConfigReader();
   private readonly limits: LimitsService;
@@ -86,7 +95,7 @@ export class Harness {
   private liveTimer: NodeJS.Timeout | null = null;
   private publishTimer: NodeJS.Timeout | null = null;
   private claude: string | null = null;
-  private signedIn = new Map<string, boolean>();
+  private logins = new Map<string, { signedIn: boolean; email: string | null }>();
   private visibleTabs = new Set<string>();
   private readonly unread = new Set<string>();
   private readonly lastStatus = new Map<string, SessionStatus>();
@@ -96,11 +105,16 @@ export class Harness {
   constructor(
     private readonly paths: HarnessPaths,
     private readonly ui: HarnessUi,
+    updateFeed: UpdateFeed | null,
   ) {
     const file = (name: string) => join(paths.userData, name);
     this.runDirectory = file('run');
     this.settings = new JsonStore<Settings>(file('settings.json'), defaultSettings);
     this.accounts = new AccountService(file('accounts.json'), join(paths.home, '.lora-harness', 'accounts'), paths.home);
+    this.news = new JsonStore(file('news.json'), { seenVersion: '' });
+    this.updatedFrom = updatedFrom(this.news.get().seenVersion, !this.accounts.needsDiscovery, ui.version);
+    if (!this.updatedFrom) this.markNewsSeen();
+    this.updates = new Updates(updateFeed, () => this.settings.get().updateChecks, () => this.changed());
     this.meta = new SessionMetaStore(file('sessions.json'));
     this.index = new SessionIndex(file('session-index.json'), () => this.accounts.list(), () => this.changed());
     this.search = new SessionSearch(paths.searchWorker, file('search'));
@@ -131,6 +145,7 @@ export class Harness {
     if (this.accounts.needsDiscovery) await this.discover();
     this.index.start();
     this.limits.start();
+    this.updates.start();
     await this.pollLive();
     this.liveTimer = setInterval(() => void this.pollLive(), LIVE_POLL_MS);
   }
@@ -140,6 +155,7 @@ export class Harness {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     for (const timer of this.attentionTimers.values()) clearTimeout(timer);
     this.limits.stop();
+    this.updates.stop();
     this.index.stop();
     this.terminals.closeAll();
     this.hooks.stop();
@@ -165,7 +181,8 @@ export class Harness {
     return {
       accounts: this.accounts.list().map((account) => ({
         ...account,
-        signedIn: this.signedIn.get(account.id) ?? false,
+        signedIn: this.logins.get(account.id)?.signedIn ?? false,
+        email: this.logins.get(account.id)?.email ?? null,
         limits: this.limits.get(account.id),
       })),
       sessions: this.sessionViews(),
@@ -174,7 +191,15 @@ export class Harness {
       indexing: !this.index.ready,
       version: this.ui.version,
       windowsBuild: Number(release().split('.')[2]) || 0,
+      update: this.updates.view,
+      updatedFrom: this.updatedFrom,
     };
+  }
+
+  /** The news of this version is on the screen, so it does not open again. */
+  markNewsSeen(): void {
+    this.updatedFrom = null;
+    if (this.news.get().seenVersion !== this.ui.version) this.news.set({ seenVersion: this.ui.version });
   }
 
   runningTabs(): number {
@@ -184,6 +209,7 @@ export class Harness {
   private changed(): void {
     this.publishTimer ??= setTimeout(() => {
       this.publishTimer = null;
+      this.checkCodeMode();
       const state = this.getState();
       this.trackAttention(state.sessions);
       this.updateSearchFiles();
@@ -215,6 +241,7 @@ export class Harness {
         pinned: meta.pinned ?? false,
         archived: meta.archived ?? false,
         unread: this.unread.has(key),
+        codeMode: summary?.codeMode ?? tab?.codeMode ?? false,
       };
     };
     const known = new Set(this.accounts.list().map((account) => account.id));
@@ -227,6 +254,16 @@ export class Harness {
     return [...views.values()];
   }
 
+  /** Claude Code says why Code Mode did not start, but only in its own terminal. */
+  private checkCodeMode(): void {
+    for (const tab of this.terminals.list()) {
+      const summary = tab.codeMode && tab.sessionId ? this.index.get(sessionKey(tab.accountId, tab.sessionId))?.summary : null;
+      if (!summary || summary.codeMode) continue;
+      tab.codeMode = false;
+      this.ui.codeModeMissing();
+    }
+  }
+
   private updateSearchFiles(): void {
     const files = this.index.list().map(({ key, path, size, modifiedAt }) => ({ key, path, size, modifiedAt }));
     const fingerprint = files.map(({ key, size }) => `${key}${size}`).join();
@@ -237,14 +274,15 @@ export class Harness {
 
   private async pollLive(): Promise<void> {
     const live = new Map<string, Map<string, LiveSession>>();
-    const signedIn = new Map<string, boolean>();
+    const logins: typeof this.logins = new Map();
     for (const account of this.accounts.list()) {
       live.set(account.id, await readLiveSessions(account));
-      signedIn.set(account.id, (await this.configs.read(account)).signedIn);
+      const { signedIn, email } = await this.configs.read(account);
+      logins.set(account.id, { signedIn, email });
     }
-    const fingerprint = JSON.stringify([[...live].map(([id, sessions]) => [id, [...sessions.values()]]), [...signedIn]]);
+    const fingerprint = JSON.stringify([[...live].map(([id, sessions]) => [id, [...sessions.values()]]), [...logins]]);
     this.live = live;
-    this.signedIn = signedIn;
+    this.logins = logins;
     if (fingerprint !== this.liveFingerprint) {
       this.liveFingerprint = fingerprint;
       this.changed();
@@ -443,19 +481,23 @@ export class Harness {
     const claude = await this.locateClaude();
     if (!claude) return { ok: false, error: 'claude-not-found' };
 
-    const env = claudeEnv(process.env, account);
     let cwd = this.paths.home;
     let sessionId: string | null = null;
     let args: string[];
+    let env: Record<string, string>;
+    let codeMode = false;
     if (request.kind === 'login') {
       // A new folder goes through Claude Code's full first run, which includes signing in.
       args = (await isFile(configFilePath(account))) ? ['auth', 'login'] : [];
+      env = claudeEnv(process.env, account);
     } else {
       const saved = request.sessionId ? this.index.get(sessionKey(account.id, request.sessionId)) : undefined;
       if (request.sessionId && !saved?.summary) return { ok: false, error: 'session-missing' };
       cwd = saved?.summary?.cwd ?? request.cwd ?? '';
       if (!cwd || !(await isDirectory(cwd))) return { ok: false, error: 'folder-missing' };
       sessionId = saved?.id ?? randomUUID();
+      codeMode = saved?.summary ? saved.summary.codeMode : this.settings.get().codeMode;
+      env = claudeEnv(process.env, account, codeMode);
       const userStatusLine = await readUserStatusLine(account, cwd);
       const settingsPath = join(this.runDirectory, `${request.tabId}.json`);
       await writeFile(settingsPath, JSON.stringify(buildSessionSettings(this.hooks.baseUrl, request.tabId, userStatusLine)));
@@ -467,7 +509,7 @@ export class Harness {
       });
     }
 
-    const tab: Tab = { id: request.tabId, accountId: account.id, kind: request.kind, sessionId, cwd, openedAt: Date.now() };
+    const tab: Tab = { id: request.tabId, accountId: account.id, kind: request.kind, sessionId, cwd, openedAt: Date.now(), codeMode };
     try {
       this.terminals.start(tab, { command: commandFor(claude, args), env, cols: request.cols, rows: request.rows });
     } catch {

@@ -35,6 +35,10 @@ const openLink = (_event: MouseEvent, url: string) => window.lora.openExternal(u
 const NEW_LINE = '\x1b\r';
 const PASTE_IMAGE = '\x1bv';
 
+/** Browsers drop the oldest WebGL context at 16. The terminals beyond this number use the slower built-in renderer. */
+const MAX_WEBGL = 12;
+let webglCount = 0;
+
 /** One terminal. It stays alive in the background while its tab is hidden. */
 export class TerminalView {
   readonly element = h('div', { className: 'terminal-host' });
@@ -80,13 +84,14 @@ export class TerminalView {
       this.terminal.open(this.element);
     }
     this.resize();
-    if (!this.webgl) {
+    if (!this.webgl && webglCount < MAX_WEBGL) {
       // The browser allows only a few WebGL contexts, so hidden terminals give theirs back.
       try {
         const webgl = new WebglAddon();
         webgl.onContextLoss(() => this.releaseWebgl());
         this.terminal.loadAddon(webgl);
         this.webgl = webgl;
+        webglCount++;
       } catch {
         // Without WebGL the terminal draws with the slower built-in renderer.
       }
@@ -128,7 +133,9 @@ export class TerminalView {
   }
 
   private releaseWebgl(): void {
-    this.webgl?.dispose();
+    if (!this.webgl) return;
+    webglCount--;
+    this.webgl.dispose();
     this.webgl = null;
   }
 

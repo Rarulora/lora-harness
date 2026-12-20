@@ -12,6 +12,14 @@ describe('claudeEnv', () => {
     expect(env).not.toHaveProperty('CLAUDE_CODE_SESSION_ID');
     expect(env.CLAUDE_CODE_USE_BEDROCK).toBe('1');
   });
+
+  it('always says whether a session uses Code Mode, and never passes on an inherited choice', () => {
+    const base = { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1', CLAUDE_CODE_EXPERIMENTAL_CODE_MODE_RESTARTED_FROM: 'x' };
+    const account = { configDir: 'D:/work', isDefault: false };
+    expect(claudeEnv(base, account, true).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBe('1');
+    expect(claudeEnv(base, account, false).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBe('0');
+    expect(Object.keys(claudeEnv(base, account)).join()).not.toContain('CODE_MODE');
+  });
 });
 
 describe('command line', () => {

@@ -19,7 +19,7 @@ if (args[0] === '-p') {
 
 const sessionId = value('--resume') ?? value('--session-id') ?? randomUUID();
 const settings = value('--settings') ? JSON.parse(readFileSync(value('--settings'), 'utf8')) : null;
-log({ args, cwd: process.cwd() });
+log({ args, cwd: process.cwd(), codeMode: process.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE });
 
 const registry = join(configDir, 'sessions', `${process.pid}.json`);
 mkdirSync(join(configDir, 'sessions'), { recursive: true });

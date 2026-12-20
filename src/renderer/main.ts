@@ -2,12 +2,16 @@ import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 import '../shared/api';
 import type { AppState } from '../shared/types';
-import { showTab, views } from './actions';
+import { dropMissingTabs, showTab, views } from './actions';
+import { whatsNewDialog } from './dialogs';
+import { restoreTabs } from './saved-tabs';
 import { mountShortcuts } from './shortcuts';
 import { mountSidebar } from './sidebar';
 import { findAccount, render, store, t } from './store';
 import { toast } from './toast';
 import { mountWorkspace } from './workspace';
+
+let newsShown = false;
 
 function applyState(state: AppState): void {
   const signingIn = [...store.tabs.values()].filter((tab) => tab.kind === 'login' && !findAccount(tab.accountId)?.signedIn);
@@ -21,7 +25,13 @@ function applyState(state: AppState): void {
     const account = findAccount(accountId);
     if (account?.signedIn) toast(t('account.signedIn', { account: account.name }));
   }
+  if (!state.indexing) dropMissingTabs();
   render();
+  if (state.updatedFrom && !newsShown) {
+    newsShown = true;
+    void window.lora.markNewsSeen();
+    void whatsNewDialog(state.updatedFrom);
+  }
 }
 
 async function main(): Promise<void> {
@@ -33,6 +43,8 @@ async function main(): Promise<void> {
     render();
   });
   window.lora.onFocusTab((tabId) => showTab(tabId));
+  window.lora.onCodeModeMissing(() => toast(t('error.code-mode')));
+  restoreTabs();
   mountSidebar();
   mountWorkspace();
   mountShortcuts();

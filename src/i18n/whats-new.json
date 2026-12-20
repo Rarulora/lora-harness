@@ -1,0 +1,36 @@
+[
+  {
+    "version": "0.2.0",
+    "date": "2026-12-20",
+    "en": [
+      "Folders now list the sessions of all accounts together. Every session shows its account.",
+      "Code Mode: with the switch on, the list shows only Code Mode sessions and new sessions start in Code Mode.",
+      "Show as many terminals as you like at once. Drag them by the title to arrange them, and drag the lines between them to resize.",
+      "Double-click a title to give one terminal the whole area. Double-click again to get your arrangement back.",
+      "Right-click a title for more actions, such as a new session to the right or below.",
+      "Your arrangement comes back when you reopen the app.",
+      "Accounts show their email address. Click an account to see only its sessions.",
+      "The app tells you about new versions and updates itself with one click."
+    ],
+    "tr": [
+      "Klasörler artık bütün hesapların oturumlarını birlikte listeliyor. Her oturumda hesabı görünüyor.",
+      "Code mode: anahtar açıkken yalnızca code mode oturumları listelenir ve yeni oturumlar code mode ile açılır.",
+      "Aynı anda istediğin kadar terminal göster. Yerlerini başlığından sürükleyerek, boyutlarını aradaki çizgileri sürükleyerek ayarla.",
+      "Bir başlığa çift tıklayınca o terminal bütün alanı kaplar. Yeniden çift tıklayınca düzenin geri gelir.",
+      "Başlığa sağ tıklayınca sağda ya da altta yeni oturum gibi işlemler açılır.",
+      "Uygulamayı yeniden açtığında düzenin geri gelir.",
+      "Hesapların yanında e-posta adresi yazıyor. Bir hesaba tıklayınca yalnızca onun oturumları görünür.",
+      "Uygulama yeni sürümleri haber verir ve tek tıkla kendini günceller."
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-12-20",
+    "en": [
+      "First version."
+    ],
+    "tr": [
+      "İlk sürüm."
+    ]
+  }
+]

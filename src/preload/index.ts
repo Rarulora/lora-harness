@@ -30,6 +30,9 @@ const api: LoraApi = {
   write: (tabId, data) => ipcRenderer.send('write', tabId, data),
   resize: (tabId, cols, rows) => ipcRenderer.send('resize', tabId, cols, rows),
   setVisibleTabs: (tabIds) => ipcRenderer.send('visible-tabs', tabIds),
+  checkForUpdates: call('check-for-updates'),
+  installUpdate: call('install-update'),
+  markNewsSeen: call('mark-news-seen'),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   clipboardHasOnlyImage: call('clipboard-only-image'),
   pathForFile: (file) => webUtils.getPathForFile(file),
@@ -37,6 +40,7 @@ const api: LoraApi = {
   onTabData: (listener) => listen('tab-data', listener),
   onTabExit: (listener) => listen('tab-exit', listener),
   onFocusTab: (listener) => listen('focus-tab', listener),
+  onCodeModeMissing: (listener) => listen('code-mode-missing', listener),
 };
 
 contextBridge.exposeInMainWorld('lora', api);

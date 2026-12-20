@@ -10,6 +10,7 @@ export interface Tab {
   sessionId: string | null;
   cwd: string;
   openedAt: number;
+  codeMode: boolean;
 }
 
 export interface StartOptions {

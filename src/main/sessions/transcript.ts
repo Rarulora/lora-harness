@@ -9,6 +9,7 @@ export interface TranscriptSummary {
   autoTitle: string | null;
   firstPrompt: string | null;
   lastActivity: number;
+  codeMode: boolean;
 }
 
 type Line = Record<string, unknown>;
@@ -90,6 +91,8 @@ export function summarize(head: Line[], tail: Line[], projectFolder: string, fal
       last((line) => (line.type === 'summary' ? text(line.summary) : null)),
     firstPrompt: firstPrompt ? firstPrompt.replace(/\s+/g, ' ').slice(0, MAX_PROMPT) : null,
     lastActivity: Number.isNaN(time) ? fallbackTime : time,
+    // Claude Code repeats this line through the file. Without it the session uses the ordinary tools.
+    codeMode: last((line) => (line.type === 'repl-mode' ? String(line.replMode) : null)) === 'true',
   };
 }
 

@@ -1,34 +1,55 @@
-import { closeTab, focusTerminal, newSession, resumeTab, showTab, views } from './actions';
+import { accountTag } from './account-label';
+import { closeTab, focusTerminal, newSession, resumeAll, resumeTab, showTab, views } from './actions';
 import { h } from './dom';
-import { activeTab, toggleSplit, visibleTabs } from './layout';
+import { beginDrag } from './drag';
+import { type Divider, type Layout, activeTab, arrange, equalize, moveDivider, splitOrZoom, tileAll, toggleZoom, visibleTabs } from './layout';
+import { openMenu } from './menu';
+import { saveTabs } from './saved-tabs';
+import { tabMenu } from './session-menu';
 import { statusMark } from './status';
-import { findAccount, findSession, onRender, preferences, render, store, t, tabTitle } from './store';
+import { findSession, onRender, render, store, t, tabTitle } from './store';
+
+const FIT_DELAY_MS = 40;
 
 const tabbar = document.getElementById('tabbar')!;
 const panes = document.getElementById('panes')!;
+const placeholder = h('div', { className: 'pane-notice full' });
 
-/** Two fixed panes. Terminals move between them, so nothing is drawn again when the layout changes. */
-const pane = (index: 0 | 1) => {
-  const body = h('div', { className: 'pane-body' });
-  const notice = h('div', { className: 'pane-notice' });
-  const element = h('div', { className: 'pane', onPointerdown: () => focusPane(index) }, body, notice);
-  return { element, body, notice, shown: null as string | null };
-};
-const both = [pane(0), pane(1)] as const;
-const divider = h('div', { className: 'divider' });
-
-function focusPane(index: 0 | 1): void {
-  if (!store.layout.split || store.layout.focused === index) return;
-  store.layout = { ...store.layout, focused: index };
-  render();
+/** Each tab keeps one pane for its whole life. Moving and resizing only changes its position, so no terminal is built again. */
+interface Pane {
+  element: HTMLElement;
+  head: HTMLElement;
+  body: HTMLElement;
+  notice: HTMLElement;
 }
+const drawn = new Map<string, Pane>();
+const lines: HTMLElement[] = [];
+let dividers: Divider[] = [];
 
-export function switchSplit(): void {
-  store.layout = toggleSplit(store.layout);
+const percent = (fraction: number) => `${fraction * 100}%`;
+
+function setLayout(layout: Layout): void {
+  store.layout = layout;
   focusTerminal();
 }
 
+export const switchSplit = (): void => setLayout(splitOrZoom(store.layout));
+export const showAll = (): void => setLayout(tileAll(store.layout));
+
+function focusPane(id: string): void {
+  if (store.layout.focused === id || !visibleTabs(store.layout).includes(id)) return;
+  store.layout = { ...store.layout, focused: id };
+  render();
+}
+
+// ---- tab bar ----
+
+let pressed = false;
+let beforeClick: Layout = store.layout;
+
 function drawTabs(): void {
+  // Replacing the tabs under a pressed pointer would swallow the click.
+  if (pressed) return;
   const { layout, tabs } = store;
   const visible = visibleTabs(layout);
   const strip = h('div', { className: 'tabs', role: 'tablist' });
@@ -36,42 +57,72 @@ function drawTabs(): void {
     const tab = tabs.get(id);
     if (!tab) continue;
     const title = tabTitle(tab);
-    const account = findAccount(tab.accountId)?.name ?? '';
+    const active = id === activeTab(layout);
     strip.append(
       h(
         'div',
-        {
-          className: `tab${id === activeTab(layout) ? ' active' : ''}${visible.includes(id) ? ' visible' : ''}`,
-          title: `${title}\n${account}`,
-          onAuxclick: (event: MouseEvent) => event.button === 1 && void closeTab(id),
-        },
+        { className: `tab${active ? ' active' : ''}${visible.includes(id) ? ' visible' : ''}${tab.restored ? ' restored' : ''}`, data: { tab: id }, title },
         h(
           'button',
-          { className: 'tab-open', role: 'tab', 'aria-selected': String(id === activeTab(layout)), onClick: () => showTab(id) },
+          { className: 'tab-open', role: 'tab', 'aria-selected': String(active) },
           statusMark(findSession(tab.sessionKey)),
           h('span', { className: 'title' }, title),
-          h('span', { className: 'tab-account' }, account),
+          accountTag(tab.accountId),
         ),
-        h('button', { className: 'tab-close', 'aria-label': t('tab.close'), title: t('tab.close'), onClick: () => void closeTab(id) }, '×'),
+        h('button', { className: 'tab-close', 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
       ),
     );
   }
-  const splitLabel = t(layout.split ? 'tab.unsplit' : 'tab.split');
   const scroll = tabbar.querySelector('.tabs')?.scrollLeft ?? 0;
+  const waiting = [...tabs.values()].filter((tab) => tab.restored).length;
   tabbar.replaceChildren(
     strip,
     h('button', { className: 'bar-button', 'aria-label': t('tab.new'), title: t('tab.new'), onClick: () => void newSession() }, '+'),
+    ...(waiting > 1 ? [h('button', { className: 'bar-button resume-all', disabled: store.app.indexing, onClick: () => void resumeAll() }, t('tab.resumeAll', { count: waiting }))] : []),
     h('span', { className: 'drag' }),
-    layout.tabs.length > 1 &&
-      h('button', {
-        className: `bar-button split-icon${layout.split ? ' on' : ''}`,
-        'aria-label': splitLabel,
-        'aria-pressed': String(layout.split),
-        title: splitLabel,
-        onClick: switchSplit,
-      }) || '',
+    ...(layout.tabs.length > 1 ? [h('button', { className: 'bar-button tile-icon', 'aria-label': t('tab.showAll'), title: t('tab.showAll'), onClick: showAll })] : []),
   );
   strip.scrollLeft = scroll;
+}
+
+const tabAt = (event: Event) => (event.target as HTMLElement).closest<HTMLElement>('.tab')?.dataset.tab;
+
+/** The tabs are drawn again all the time, so the bar itself listens. */
+function listenToTabs(): void {
+  tabbar.addEventListener('pointerdown', (event) => {
+    const id = tabAt(event);
+    if (!id) return;
+    pressed = true;
+    const tab = store.tabs.get(id);
+    if (tab && !(event.target as HTMLElement).closest('.tab-close')) beginDrag(event, { tabId: id }, tabTitle(tab), tabbar);
+  });
+  const release = () => {
+    if (!pressed) return;
+    // The click event comes right after this one.
+    setTimeout(() => {
+      pressed = false;
+      drawTabs();
+    });
+  };
+  addEventListener('pointerup', release);
+  addEventListener('pointercancel', release);
+  tabbar.addEventListener('click', (event) => {
+    const id = tabAt(event);
+    if (!id) return;
+    if ((event.target as HTMLElement).closest('.tab-close')) return void closeTab(id);
+    // The first click of a double click may already have put the tab into a pane.
+    if (event.detail === 2) return setLayout(toggleZoom(beforeClick, id));
+    beforeClick = store.layout;
+    showTab(id);
+  });
+  tabbar.addEventListener('auxclick', (event) => {
+    const id = tabAt(event);
+    if (id && event.button === 1) void closeTab(id);
+  });
+  tabbar.addEventListener('contextmenu', (event) => {
+    const id = tabAt(event);
+    if (id) openMenu(event.clientX, event.clientY, tabMenu(id));
+  });
 }
 
 let lastActive: string | null = null;
@@ -81,6 +132,8 @@ function revealActiveTab(): void {
   if (active !== lastActive) tabbar.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   lastActive = active;
 }
+
+// ---- panes ----
 
 const shortcut = (keys: string, label: string) => h('li', {}, h('kbd', {}, keys), h('span', {}, label));
 
@@ -97,43 +150,162 @@ function welcome(): HTMLElement {
       shortcut('Ctrl K', t('welcome.quickSwitch')),
       shortcut('Ctrl Tab', t('welcome.nextTab')),
       shortcut('Ctrl \\', t('welcome.split')),
+      shortcut('Ctrl Shift \\', t('welcome.showAll')),
+      shortcut('Ctrl Shift M', t('welcome.codeMode')),
     ),
   );
 }
 
-function ended(tabId: string): HTMLElement {
+/** What a pane says when no process runs in it. */
+function notice(tabId: string): HTMLElement {
   const tab = store.tabs.get(tabId)!;
+  const close = h('button', { onClick: () => void closeTab(tabId) }, t('common.close'));
+  if (tab.restored) {
+    const resume = h('button', { disabled: store.app.indexing, onClick: () => void resumeTab(tab) }, t('tab.resume'));
+    return h('div', { className: 'paused' }, h('p', {}, tabTitle(tab)), h('div', { className: 'ended' }, resume, close));
+  }
   return h(
     'div',
     { className: 'ended' },
     h('span', {}, t(tab.kind === 'login' ? 'tab.signInEnded' : 'tab.ended')),
     h('button', { onClick: () => void resumeTab(tab) }, t(tab.kind === 'login' ? 'account.signIn' : 'tab.resume')),
-    h('button', { onClick: () => void closeTab(tabId) }, t('common.close')),
+    close,
   );
+}
+
+const fitLater = (() => {
+  let timer = 0;
+  return () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      for (const id of visibleTabs(store.layout)) views.get(id)?.resize();
+    }, FIT_DELAY_MS);
+  };
+})();
+const observer = new ResizeObserver(fitLater);
+
+function createPane(id: string): Pane {
+  const head = h('header', {
+    className: 'pane-head',
+    onPointerdown: (event: PointerEvent) => {
+      const tab = store.tabs.get(id);
+      if (tab && !(event.target as HTMLElement).closest('button')) beginDrag(event, { tabId: id }, tabTitle(tab), head);
+    },
+    onClick: (event: MouseEvent) => {
+      const action = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
+      if (action === 'close') void closeTab(id);
+      else if (action === 'zoom' || event.detail === 2) setLayout(toggleZoom(store.layout, id));
+      else focusTerminal();
+    },
+    onContextmenu: (event: MouseEvent) => openMenu(event.clientX, event.clientY, tabMenu(id)),
+  });
+  const body = h('div', { className: 'pane-body' });
+  const pane: Pane = { head, body, notice: h('div', { className: 'pane-notice' }), element: h('section', { className: 'pane', data: { tab: id } }) };
+  pane.element.append(head, body, pane.notice);
+  pane.element.addEventListener('pointerdown', () => focusPane(id));
+  observer.observe(body);
+  panes.append(pane.element);
+  return pane;
+}
+
+function drawHead(id: string, head: HTMLElement): void {
+  const tab = store.tabs.get(id)!;
+  const session = findSession(tab.sessionKey);
+  const zoomLabel = t(store.layout.zoomed === id ? 'pane.unzoom' : 'pane.zoom');
+  const content = h(
+    'div',
+    {},
+    statusMark(session),
+    h('span', { className: 'title', title: session?.cwd ? `${tabTitle(tab)}\n${session.cwd}` : tabTitle(tab) }, tabTitle(tab)),
+    accountTag(tab.accountId),
+    h('button', { className: 'zoom-icon', data: { action: 'zoom' }, 'aria-label': zoomLabel, title: zoomLabel }),
+    h('button', { data: { action: 'close' }, 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
+  );
+  if (content.innerHTML !== head.innerHTML) head.replaceChildren(...content.childNodes);
 }
 
 function drawPanes(): void {
   const { layout, tabs } = store;
-  panes.classList.toggle('split', layout.split);
-  const wanted = [layout.panes[0], layout.split ? layout.panes[1] : null];
+  const arrangement = arrange(layout);
+  panes.classList.toggle('many', arrangement.panes.size > 1);
+  panes.classList.toggle('heads', arrangement.panes.size > 1 || layout.zoomed !== null);
 
-  for (const [index, { body }] of both.entries()) {
-    for (const [id, view] of views) if (view.element.parentElement === body && wanted[index] !== id) view.detach();
+  for (const [id, { element, body }] of drawn) {
+    if (tabs.has(id) && layout.tabs.includes(id)) continue;
+    observer.unobserve(body);
+    element.remove();
+    drawn.delete(id);
   }
-  for (const [index, entry] of both.entries()) {
-    const id = wanted[index] ?? null;
-    entry.element.hidden = index === 1 && !layout.split;
-    entry.element.classList.toggle('focused', layout.focused === index);
-    const view = id ? views.get(id) : undefined;
-    if (view && view.element.parentElement !== entry.body) view.attach(entry.body);
-    const tab = id ? tabs.get(id) : undefined;
-    entry.notice.replaceChildren(
-      ...(!tab ? [layout.tabs.length ? h('p', { className: 'empty' }, t('pane.empty')) : welcome()] : tab.exited ? [ended(tab.id)] : []),
-    );
-    entry.notice.classList.toggle('full', !tab);
+  // Hidden terminals go first, because the visible ones may need the drawing contexts they give back.
+  for (const [id, view] of views) if (!arrangement.panes.has(id)) view.detach();
+  for (const id of layout.tabs) {
+    const tab = tabs.get(id);
+    if (!tab) continue;
+    let pane = drawn.get(id);
+    if (!pane) drawn.set(id, (pane = createPane(id)));
+    const { element, head, body } = pane;
+    const rect = arrangement.panes.get(id);
+    element.hidden = !rect;
+    if (!rect) continue;
+    element.style.left = percent(rect.x);
+    element.style.top = percent(rect.y);
+    element.style.width = percent(rect.width);
+    element.style.height = percent(rect.height);
+    element.classList.toggle('focused', layout.focused === id);
+    drawHead(id, head);
+    const view = views.get(id);
+    if (view && view.element.parentElement !== body) view.attach(body);
+    const message = tab.exited ? notice(id) : null;
+    if ((message?.outerHTML ?? '') !== pane.notice.innerHTML) pane.notice.replaceChildren(...(message ? [message] : []));
+    pane.notice.classList.toggle('full', tab.restored);
   }
-  divider.hidden = !layout.split;
+  placeholder.hidden = arrangement.panes.size > 0;
+  if (!placeholder.hidden) placeholder.replaceChildren(welcome());
   for (const view of views.values()) view.setFontSize(store.app.settings.fontSize);
+
+  ({ dividers } = arrangement);
+  while (lines.length < dividers.length) lines.push(createDivider(lines.length));
+  for (const [index, line] of lines.entries()) {
+    const divider = dividers[index];
+    line.hidden = !divider;
+    if (!divider) continue;
+    line.className = `divider ${divider.direction}`;
+    line.style.left = percent(divider.x);
+    line.style.top = percent(divider.y);
+    line.style.width = percent(divider.width);
+    line.style.height = percent(divider.height);
+  }
+}
+
+function createDivider(position: number): HTMLElement {
+  const line = h('div', { role: 'separator' });
+  line.addEventListener('pointerdown', (down) => {
+    if (down.button !== 0) return;
+    const start = dividers[position]!;
+    line.setPointerCapture(down.pointerId);
+    let moved = false;
+    const move = (event: PointerEvent) => {
+      moved ||= Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) > 2;
+      const current = dividers.find(({ path, index }) => index === start.index && path.join() === start.path.join());
+      if (!moved || !current) return;
+      const box = panes.getBoundingClientRect();
+      const wanted = current.direction === 'row' ? (event.clientX - box.left) / box.width - current.x : (event.clientY - box.top) / box.height - current.y;
+      store.layout = moveDivider(store.layout, current, wanted / current.extent);
+      drawPanes();
+    };
+    const stop = () => {
+      line.removeEventListener('pointermove', move);
+      render();
+    };
+    line.addEventListener('pointermove', move);
+    line.addEventListener('lostpointercapture', stop, { once: true });
+  });
+  line.addEventListener('dblclick', () => {
+    const divider = dividers[position];
+    if (divider) setLayout(equalize(store.layout, divider.path));
+  });
+  panes.append(line);
+  return line;
 }
 
 let reported = '';
@@ -146,38 +318,13 @@ function reportVisible(): void {
 }
 
 export function mountWorkspace(): void {
-  panes.append(both[0].element, divider, both[1].element);
-
-  let frame = 0;
-  const observer = new ResizeObserver(() => {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      for (const id of visibleTabs(store.layout)) views.get(id)?.resize();
-    });
-  });
-  for (const { body } of both) observer.observe(body);
-
-  const setRatio = (ratio: number) => panes.style.setProperty('--ratio', String(Math.min(0.8, Math.max(0.2, ratio))));
-  setRatio(preferences.get('splitRatio', 0.5));
-  divider.addEventListener('pointerdown', (event) => {
-    divider.setPointerCapture(event.pointerId);
-    const ratioAt = (x: number) => (x - panes.getBoundingClientRect().left) / panes.clientWidth;
-    const move = (moved: PointerEvent) => setRatio(ratioAt(moved.clientX));
-    divider.addEventListener('pointermove', move);
-    divider.addEventListener(
-      'pointerup',
-      (up) => {
-        divider.removeEventListener('pointermove', move);
-        preferences.set('splitRatio', ratioAt(up.clientX));
-      },
-      { once: true },
-    );
-  });
-
+  panes.append(placeholder);
+  listenToTabs();
   onRender(() => {
     drawTabs();
     drawPanes();
     revealActiveTab();
     reportVisible();
+    saveTabs();
   });
 }

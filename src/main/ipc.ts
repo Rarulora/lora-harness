@@ -4,7 +4,7 @@ import type { OpenTabRequest, Settings } from '../shared/types';
 import type { Harness } from './harness';
 
 /** Connects each method of LoraApi to the harness. */
-export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | null): void {
+export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | null, installUpdate: () => Promise<void>): void {
   const { handle } = ipcMain;
   const on = ipcMain.on.bind(ipcMain);
   const add = (channel: string, run: (...args: never[]) => unknown) =>
@@ -49,6 +49,10 @@ export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | n
   on('write', (_event, tabId: string, data: string) => harness.write(tabId, data));
   on('resize', (_event, tabId: string, cols: number, rows: number) => harness.resize(tabId, cols, rows));
   on('visible-tabs', (_event, tabIds: string[]) => harness.setVisibleTabs(tabIds));
+
+  add('check-for-updates', () => harness.updates.check(true));
+  add('install-update', installUpdate);
+  add('mark-news-seen', () => harness.markNewsSeen());
 
   on('open-external', (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);

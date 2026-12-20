@@ -1,4 +1,4 @@
-import type { Account, AppState, OpenTabRequest, OpenTabResult, SearchHit, Settings } from './types';
+import type { Account, AppState, OpenTabRequest, OpenTabResult, SearchHit, Settings, UpdateView } from './types';
 
 /** What the preload script exposes to the renderer as window.lora. */
 export interface LoraApi {
@@ -29,6 +29,11 @@ export interface LoraApi {
   /** Tells the main process which tabs the user can see, so it knows what is unread. */
   setVisibleTabs(tabIds: string[]): void;
 
+  checkForUpdates(): Promise<UpdateView>;
+  /** Downloads the new version, installs it and starts the app again. */
+  installUpdate(): Promise<void>;
+  markNewsSeen(): Promise<void>;
+
   openExternal(url: string): void;
   clipboardHasOnlyImage(): Promise<boolean>;
   pathForFile(file: File): string;
@@ -37,6 +42,7 @@ export interface LoraApi {
   onTabData(listener: (tabId: string, data: string) => void): void;
   onTabExit(listener: (tabId: string, exitCode: number) => void): void;
   onFocusTab(listener: (tabId: string) => void): void;
+  onCodeModeMissing(listener: () => void): void;
 }
 
 declare global {

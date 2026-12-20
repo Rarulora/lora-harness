@@ -58,7 +58,16 @@ describe('readTranscript', () => {
       autoTitle: 'Cart total',
       firstPrompt: 'Fix the cart total',
       lastActivity: Date.parse('2030-01-01T10:05:00.000Z'),
+      codeMode: false,
     });
+  });
+
+  it('tells Code Mode sessions apart by the last mark in the file', async () => {
+    const mark = (replMode: boolean) => ({ type: 'repl-mode', replMode, sessionId: ID });
+    expect((await read([mark(true), user('hi')])).summary?.codeMode).toBe(true);
+    expect((await read([mark(false), user('hi')])).summary?.codeMode).toBe(false);
+    expect((await read([mark(true), user('hi'), mark(false)])).summary?.codeMode).toBe(false);
+    expect((await read([mark(true), user('x'.repeat(600_000)), assistant('y')])).summary?.codeMode).toBe(true);
   });
 
   it('prefers the folder the project was started in over later changes of directory', async () => {
@@ -88,7 +97,7 @@ describe('names', () => {
 
   it('lets the newest rename win, wherever it was made', () => {
     const meta = new SessionMetaStore(join(directory, 'meta.json'));
-    const summary = { cwd: CWD, branch: null, customTitle: 'Old', autoTitle: 'Auto', firstPrompt: 'Prompt', lastActivity: 0 };
+    const summary = { cwd: CWD, branch: null, customTitle: 'Old', autoTitle: 'Auto', firstPrompt: 'Prompt', lastActivity: 0, codeMode: false };
     expect(meta.titleOf('k', { ...summary, customTitle: null })).toBe('Auto');
     meta.patch('k', { title: 'Here', titleBefore: 'Old' });
     expect(meta.titleOf('k', summary)).toBe('Here');

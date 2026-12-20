@@ -5,11 +5,14 @@ import { translate } from '../i18n';
 import { Harness } from './harness';
 import { registerIpc } from './ipc';
 import { showNotification } from './notifications';
+import { releaseFeed } from './update-feed';
 import { createWindow } from './window';
 
 app.setAppUserModelId('dev.loraharness.app');
 
 let window: BrowserWindow | null = null;
+/** The user has agreed to stop everything for an update. */
+let updating = false;
 
 const send = (channel: string, ...args: unknown[]) => {
   if (window && !window.isDestroyed()) window.webContents.send(channel, ...args);
@@ -47,22 +50,17 @@ async function main(): Promise<void> {
         if (status === 'waiting') window?.flashFrame(true);
       },
       trash: (path) => shell.trashItem(path),
+      codeModeMissing: () => send('code-mode-missing'),
     },
+    app.isPackaged ? releaseFeed() : null,
   );
 
-  registerIpc(harness, () => window);
-  await harness.start();
-
-  window = createWindow(join(app.getPath('userData'), 'window.json'));
-  window.on('focus', () => {
-    window?.flashFrame(false);
-    harness.markSeen();
-  });
-  window.on('close', (event) => {
+  /** Asks before working sessions are stopped. */
+  const mayStop = (): boolean => {
     const running = harness.runningTabs();
-    if (!running) return;
+    if (!running || !window) return true;
     const { language } = harness.getSettings();
-    const choice = dialog.showMessageBoxSync(window!, {
+    const choice = dialog.showMessageBoxSync(window, {
       type: 'warning',
       message: translate(language, 'quit.title'),
       detail: translate(language, 'quit.body', { count: running }),
@@ -71,7 +69,28 @@ async function main(): Promise<void> {
       cancelId: 1,
       noLink: true,
     });
-    if (choice !== 0) event.preventDefault();
+    return choice === 0;
+  };
+
+  const installUpdate = async (): Promise<void> => {
+    const asked = harness.runningTabs() > 0;
+    if (!mayStop() || !(await harness.updates.download())) return;
+    // A session may have started working during the download.
+    if (!asked && !mayStop()) return harness.updates.postpone();
+    updating = true;
+    harness.updates.install();
+  };
+
+  registerIpc(harness, () => window, installUpdate);
+  await harness.start();
+
+  window = createWindow(join(app.getPath('userData'), 'window.json'));
+  window.on('focus', () => {
+    window?.flashFrame(false);
+    harness.markSeen();
+  });
+  window.on('close', (event) => {
+    if (!updating && !mayStop()) event.preventDefault();
   });
   window.on('closed', () => {
     window = null;

@@ -1,7 +1,10 @@
 import { languages } from '../i18n';
+import notes from '../i18n/whats-new.json';
 import { isLimitReached, limitsAt, suggestAccount } from '../shared/limits';
 import { folderName } from '../shared/text';
 import type { AccountView, Language, SessionView } from '../shared/types';
+import { notesSince } from '../shared/whats-new';
+import { accountLabel } from './account-label';
 import { h } from './dom';
 import { limitBars } from './limit-bars';
 import { findAccount, preferences, sessionTitle, store, t } from './store';
@@ -150,7 +153,7 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
                   accountList.querySelector<HTMLInputElement>('input:checked')?.focus();
                 },
               }),
-              h('span', { className: 'choice-name' }, account.name),
+              h('span', { className: 'choice-name' }, accountLabel(account)),
               account.signedIn ? limitBars(account, now, true) : h('span', { className: 'dim' }, t('account.notSignedIn')),
             ),
           ),
@@ -241,6 +244,7 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
             ),
             recent,
           ),
+          store.app.settings.codeMode && h('p', { className: 'dim' }, t('newSession.codeMode')),
           actions(cancelButton(close), h('button', { type: 'submit', className: 'primary' }, t('newSession.start'))),
         ),
       ];
@@ -252,10 +256,31 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
 export const confirmOpenLive = (session: SessionView): Promise<boolean> =>
   confirmDialog(t('session.liveTitle'), t('session.liveBody', { title: sessionTitle(session) }), t('session.liveConfirm'));
 
+/** Lists what changed since a version, or in every version. */
+export async function whatsNewDialog(since: string | null = null): Promise<void> {
+  const { settings, version } = store.app;
+  const date = new Intl.DateTimeFormat(settings.language, { dateStyle: 'long', timeZone: 'UTC' });
+  await modal<null>(
+    t('news.title'),
+    (close) => [
+      ...notesSince(notes, since, version).map((entry) =>
+        h(
+          'section',
+          { className: 'news' },
+          h('h3', {}, entry.version, ' ', h('time', {}, date.format(Date.parse(entry.date)))),
+          h('ul', {}, ...entry[settings.language].map((text) => h('li', {}, text))),
+        ),
+      ),
+      actions(h('button', { type: 'button', className: 'primary', autofocus: true, onClick: () => close(null) }, t('common.close'))),
+    ],
+    'wide',
+  );
+}
+
 export async function settingsDialog(): Promise<void> {
   const { settings, version } = store.app;
   const update = window.lora.updateSettings;
-  const toggle = (name: 'remoteControl' | 'notifications', label: string, hint: string) =>
+  const toggle = (name: 'remoteControl' | 'notifications' | 'codeMode' | 'updateChecks', label: string, hint: string) =>
     h(
       'label',
       { className: 'toggle' },
@@ -267,7 +292,7 @@ export async function settingsDialog(): Promise<void> {
       h('span', {}, label, h('small', {}, hint)),
     );
 
-  const reopen = await modal<'reopen'>(t('settings.title'), (close) => {
+  const reopen = await modal<'reopen' | 'news'>(t('settings.title'), (close) => {
     const language = h(
       'select',
       {
@@ -296,9 +321,22 @@ export async function settingsDialog(): Promise<void> {
       spellcheck: false,
       onChange: () => void update({ claudePath: claudePath.value.trim() }),
     });
+    const checked = h('span', { className: 'dim', role: 'status' });
+    const check = async () => {
+      checked.textContent = t('update.checking');
+      const { status, version: found, error } = await window.lora.checkForUpdates();
+      const text = {
+        available: () => t('update.available', { version: found ?? '' }),
+        current: () => t('update.current'),
+        unsupported: () => t('update.unsupported'),
+        failed: () => t('error.update', { reason: error ?? '' }),
+      };
+      checked.textContent = status in text ? text[status as keyof typeof text]() : '';
+    };
     return [
       h('label', { className: 'field' }, h('span', {}, t('settings.language')), language),
       toggle('remoteControl', t('settings.remoteControl'), t('settings.remoteControlHint')),
+      toggle('codeMode', t('settings.codeMode'), t('settings.codeModeHint')),
       toggle('notifications', t('settings.notifications'), t('settings.notificationsHint')),
       h('label', { className: 'field' }, h('span', {}, t('settings.fontSize')), fontSize),
       h(
@@ -339,9 +377,15 @@ export async function settingsDialog(): Promise<void> {
           t('settings.rescan'),
         ),
       ),
+      toggle('updateChecks', t('settings.updateChecks'), t('settings.updateChecksHint')),
+      h('div', { className: 'with-button check' }, h('button', { type: 'button', className: 'fit', onClick: () => void check() }, t('settings.checkNow')), checked),
       h('p', { className: 'dim' }, t('settings.about', { version })),
-      actions(h('button', { type: 'button', className: 'primary', onClick: () => close(null) }, t('common.close'))),
+      actions(
+        h('button', { type: 'button', className: 'link', onClick: () => close('news') }, t('settings.whatsNew')),
+        h('span', { className: 'spacer' }),
+        h('button', { type: 'button', className: 'primary', onClick: () => close(null) }, t('common.close'))),
     ];
   });
-  if (reopen) await settingsDialog();
+  if (reopen === 'news') await whatsNewDialog();
+  else if (reopen) await settingsDialog();
 }

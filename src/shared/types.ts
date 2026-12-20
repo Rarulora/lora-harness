@@ -29,6 +29,8 @@ export interface AccountLimits {
 
 export interface AccountView extends Account {
   signedIn: boolean;
+  /** The address the account is signed in with. Shown only, never stored. */
+  email: string | null;
   limits: AccountLimits;
 }
 
@@ -51,15 +53,28 @@ export interface SessionView {
   pinned: boolean;
   archived: boolean;
   unread: boolean;
+  /** A session is always resumed in the mode it was started in. */
+  codeMode: boolean;
 }
 
 export interface Settings {
   language: Language;
   remoteControl: boolean;
+  /** Lists only Code Mode sessions and starts new sessions in Code Mode. */
+  codeMode: boolean;
   notifications: boolean;
   fontSize: number;
+  /** Look for new versions of this app on GitHub. */
+  updateChecks: boolean;
   /** Empty means "find it automatically". */
   claudePath: string;
+}
+
+export interface UpdateView {
+  status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'installing' | 'failed' | 'unsupported';
+  version: string | null;
+  percent: number;
+  error: string | null;
 }
 
 export interface AppState {
@@ -71,6 +86,9 @@ export interface AppState {
   version: string;
   /** The terminal needs it to match the way this version of Windows wraps lines. */
   windowsBuild: number;
+  update: UpdateView;
+  /** Set on the first start after an update: the version the user had before. */
+  updatedFrom: string | null;
 }
 
 export type TabKind = 'session' | 'login';

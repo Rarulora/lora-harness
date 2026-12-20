@@ -27,16 +27,22 @@ export async function findClaude(custom: string, env: NodeJS.ProcessEnv, home: s
 
 // Variables that describe the session or terminal this app was started from, not the one it is about to start.
 const INHERITED =
-  /^(CLAUDECODE|CLAUDE_CONFIG_DIR|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(CHILD|MESSAGING|SESSION|STARTER|BRIDGE)_.*|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT)|TERM_PROGRAM.*|WT_.*|VSCODE_.*|ELECTRON_.*|NODE_OPTIONS|NO_COLOR)$/i;
+  /^(CLAUDECODE|CLAUDE_CONFIG_DIR|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(CHILD|MESSAGING|SESSION|STARTER|BRIDGE)_.*|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT)|CLAUDE_CODE_EXPERIMENTAL_CODE_MODE.*|TERM_PROGRAM.*|WT_.*|VSCODE_.*|ELECTRON_.*|NODE_OPTIONS|NO_COLOR)$/i;
 
-/** The environment for a Claude Code process that uses the given account. */
-export function claudeEnv(base: NodeJS.ProcessEnv, account: Pick<Account, 'configDir' | 'isDefault'>): Record<string, string> {
+/** The environment for a Claude Code process that uses the given account. `codeMode` is left out for anything but a session. */
+export function claudeEnv(
+  base: NodeJS.ProcessEnv,
+  account: Pick<Account, 'configDir' | 'isDefault'>,
+  codeMode?: boolean,
+): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(base)) {
     if (value !== undefined && !INHERITED.test(name)) env[name] = value;
   }
   // With CLAUDE_CONFIG_DIR set, even to the default folder, Claude Code looks for its login elsewhere.
   if (!account.isDefault) env.CLAUDE_CONFIG_DIR = account.configDir;
+  // A 0 also wins over a 1 in the account's own settings.
+  if (codeMode !== undefined) env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = codeMode ? '1' : '0';
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   return env;

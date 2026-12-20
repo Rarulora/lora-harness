@@ -10,10 +10,13 @@ A desktop terminal for running Claude Code on Windows: the real Claude Code on t
 
 - Keeps each account in its own Claude Code config folder, so you need no shell shortcuts.
 - Shows the 5-hour and weekly limits of every account, and suggests another account when one is full.
-- Lists sessions by account and folder with their branch, last activity and status, and searches inside conversations.
-- Resumes a session in a tab, or two side by side. Sessions can be renamed, pinned, archived and deleted (to the Recycle Bin).
+- Lists the sessions of all accounts by folder with their account, branch, last activity and status, and searches inside conversations. Click an account to see only its sessions.
+- Shows as many terminals at once as you like. Drag a title to arrange them, drag the lines to resize them, double-click a title to fill the window and again to go back. The arrangement returns after a restart.
+- Sessions can be renamed, pinned, archived and deleted (to the Recycle Bin).
+- Has a switch for [Code Mode](https://code.claude.com/docs/en/code-mode), an experimental feature of Claude Code. While it is on, the list shows only Code Mode sessions and new sessions start in Code Mode.
 - Marks sessions and notifies you when they finish or need approval.
-- Starts sessions with Remote Control. You can turn this off in Settings.
+- Starts sessions with Remote Control. You can turn this off in Settings, for example if Claude Code says that it does not work together with Code Mode.
+- Tells you about new versions, updates itself with one click and then shows what is new.
 - English and Turkish.
 
 | Shortcut | Action |
@@ -21,7 +24,10 @@ A desktop terminal for running Claude Code on Windows: the real Claude Code on t
 | Ctrl+T | New session |
 | Ctrl+K | Quick switch |
 | Ctrl+Tab | Next tab |
-| Ctrl+\\ | Split view |
+| Ctrl+\\ | Split, or fill the window |
+| Ctrl+Shift+\\ | Show all tabs |
+| Ctrl+Alt+Arrows | Go to the next pane |
+| Ctrl+Shift+M | Code Mode on or off |
 | Ctrl+Shift+W | Close tab |
 
 ## Install
@@ -46,6 +52,8 @@ Nothing is estimated. What Claude Code does not report is shown as "unknown".
 
 Everything stays on your computer. For search, the app keeps a text copy of your conversations in its own data folder. Hooks are passed to each session when it starts, so your Claude Code settings files are not changed.
 
+To look for new versions, the app asks GitHub when it starts and every four hours. You can turn this off in Settings. An update is checked against the SHA-512 sum published with it, but it is not signed. Version 0.1.0 cannot update itself: install the next version by hand once.
+
 ## Build
 
 ```
@@ -54,6 +62,8 @@ npm run check
 npm run e2e
 npm run dist
 ```
+
+`npm run release` checks and packages a pushed commit and uploads it as a draft release.
 
 ## Türkçe
 
@@ -64,6 +74,12 @@ Lora Harness, Windows'ta Claude Code kullanmak için bir masaüstü terminalidir
 **Hesap ekleme:** **Hesap ekle**'ye basıp bir ad ver. Claude Code bir sekmede açılır ve kendi giriş akışını çalıştırır. Uygulama şifreni görmez ve saklamaz. Hesabı kaldırmak dosyalarını silmez. İlk açılışta bilgisayardaki mevcut hesaplar kendiliğinden eklenir.
 
 **Limitler nereden okunur:** Açık oturumlarda Claude Code'un durum satırına verdiği `rate_limits` bilgisinden, diğer hesaplarda yaklaşık beş dakikada bir çalışan ve token harcamayan `/usage` komutundan. Tahmin yapılmaz; okunamayan değer "bilinmiyor" görünür.
+
+**Code mode:** Anahtar açıkken yalnızca code mode oturumları listelenir ve yeni oturumlar code mode ile açılır. Claude Code'un deneysel bir özelliğidir.
+
+**Terminal düzeni:** İstediğin kadar terminali birlikte göster. Başlığından sürükleyip yerleştir, çizgilerden boyutlandır, çift tıklayıp tam alan yap.
+
+**Güncelleme:** Uygulama açılınca ve dört saatte bir GitHub'a yeni sürüm sorar, Ayarlar'dan kapatabilirsin. Sen tıklamadan hiçbir şey kurulmaz. 0.1.0 kendini güncelleyemez, sonraki sürümü bir kez elle kur.
 
 **Verilerin:** Her şey bilgisayarında kalır. Arama için konuşmaların metin kopyası uygulamanın kendi klasöründe tutulur. Dili Ayarlar'dan değiştirebilirsin.
 

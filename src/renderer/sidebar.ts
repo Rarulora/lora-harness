@@ -1,23 +1,17 @@
 import { folderName, matchesWords } from '../shared/text';
 import type { AccountView, SearchHit, SessionView } from '../shared/types';
-import {
-  addAccount,
-  deleteSession,
-  focusedTab,
-  newSession,
-  openSession,
-  removeAccount,
-  renameAccount,
-  renameSession,
-  signIn,
-} from './actions';
+import { accountLabel, accountTag } from './account-label';
+import { addAccount, focusedTab, newSession, openSession, removeAccount, renameAccount, setCodeMode, signIn } from './actions';
 import { settingsDialog } from './dialogs';
 import { h } from './dom';
+import { beginDrag } from './drag';
 import { ago } from './format';
 import { limitBars } from './limit-bars';
 import { type MenuItem, openMenu } from './menu';
+import { sessionMenu } from './session-menu';
 import { statusMark } from './status';
-import { findAccount, findSession, onRender, preferences, render, sessionTitle, store, t } from './store';
+import { accountColor, findAccount, findSession, inMode, onRender, preferences, render, sessionTitle, store, t } from './store';
+import { updateBar } from './update-bar';
 
 const FOLDER_PREVIEW = 5;
 const SEARCH_DELAY_MS = 250;
@@ -25,16 +19,22 @@ const SEARCH_DELAY_MS = 250;
 const collapsed = new Set(preferences.get<string[]>('collapsed', []));
 const expanded = new Set<string>();
 let showArchived = false;
+/** Only the sessions of this account are listed. Null lists all of them. */
+let onlyAccount: string | null = null;
 let query = '';
 let hits = new Map<string, string>();
 let searching = false;
 let searchTimer = 0;
 let pointerDown = false;
-let drawn = '';
 
 const root = document.getElementById('sidebar')!;
-const list = h('nav', { id: 'sessions' });
+/** The accounts stay in view while the folders scroll. */
+const accountList = h('div', { className: 'accounts' });
+const folderList = h('div', { className: 'folders' });
+const list = h('nav', { id: 'sessions' }, accountList, folderList);
 const footer = h('footer');
+const news = h('div', { id: 'update' });
+const modeSwitch = h('button', { id: 'code-mode', role: 'switch', onClick: () => setCodeMode(!store.app.settings.codeMode) });
 const newButton = h('button', { className: 'new-session', onClick: () => void newSession() });
 const search = h('input', {
   type: 'search',
@@ -57,7 +57,7 @@ function setQuery(value: string): void {
   clearTimeout(searchTimer);
   searching = query.length > 1;
   if (searching) searchTimer = window.setTimeout(() => void searchInside(query), SEARCH_DELAY_MS);
-  list.scrollTop = 0;
+  folderList.scrollTop = 0;
   render();
 }
 
@@ -75,31 +75,19 @@ function toggle(id: string): void {
   render();
 }
 
+const listed = (session: SessionView): boolean => inMode(session) && (onlyAccount === null || session.accountId === onlyAccount);
+
 function visibleSessions(): SessionView[] {
-  if (!query) return store.app.sessions.filter((session) => showArchived || !session.archived);
-  return store.app.sessions.filter(
+  const sessions = store.app.sessions.filter(listed).sort((a, b) => b.lastActivity - a.lastActivity);
+  if (!query) return sessions.filter((session) => showArchived || !session.archived);
+  return sessions.filter(
     (session) => hits.has(session.key) || matchesWords(query, [session.title, session.cwd, session.branch, findAccount(session.accountId)?.name ?? '']),
   );
 }
 
-function sessionMenu(session: SessionView): (MenuItem | null)[] {
-  const { key } = session;
-  return [
-    { label: t('session.open'), run: () => void openSession(key) },
-    { label: t('session.openSide'), run: () => void openSession(key, true) },
-    null,
-    { label: t('session.rename'), run: () => void renameSession(key) },
-    { label: t(session.pinned ? 'session.unpin' : 'session.pin'), run: () => void window.lora.setPinned(key, !session.pinned) },
-    { label: t(session.archived ? 'session.unarchive' : 'session.archive'), run: () => void window.lora.setArchived(key, !session.archived) },
-    { label: t('session.openFolder'), run: () => void window.lora.openFolder(key) },
-    null,
-    { label: t('session.delete'), danger: true, disabled: session.live, run: () => void deleteSession(key) },
-  ];
-}
-
 function accountMenu(account: AccountView): (MenuItem | null)[] {
   return [
-    { label: t('account.newSession'), disabled: !account.signedIn, run: () => void newSession(account.id) },
+    { label: t('account.newSession'), disabled: !account.signedIn, run: () => void newSession({ accountId: account.id }) },
     { label: t('account.refresh'), disabled: !account.signedIn, run: () => void window.lora.refreshLimits(account.id) },
     null,
     { label: t(account.signedIn ? 'account.signInAgain' : 'account.signIn'), run: () => void signIn(account.id) },
@@ -113,6 +101,7 @@ function sessionRow(session: SessionView, now: number, withFolder = false): HTML
   const title = sessionTitle(session);
   const snippet = hits.get(session.key);
   const details = [
+    accountTag(session.accountId),
     h('span', { className: `state ${session.status}` }, t(`session.${session.status}`)),
     h('span', { className: 'branch' }, session.branch ?? t('session.noBranch')),
     withFolder && h('span', { className: 'in-folder' }, folderName(session.cwd)),
@@ -137,21 +126,29 @@ function sessionRow(session: SessionView, now: number, withFolder = false): HTML
   );
 }
 
-function folderGroup(accountId: string, cwd: string, sessions: SessionView[], now: number): HTMLElement {
-  const id = `${accountId}|${cwd}`;
+/** The same folder can be written with other slashes or letter case in another account. */
+const folderId = (cwd: string) => cwd.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+
+function folderGroup(id: string, cwd: string, sessions: SessionView[], now: number): HTMLElement {
   const open = Boolean(query) || !collapsed.has(id);
   const all = Boolean(query) || expanded.has(id);
   const shown = all ? sessions : sessions.slice(0, FOLDER_PREVIEW);
   const hidden = sessions.length - shown.length;
+  const newLabel = t('sidebar.newInFolder', { folder: folderName(cwd) });
   return h(
     'section',
     { className: 'folder' },
     h(
-      'button',
-      { className: 'folder-head', data: { action: 'toggle', id, focus: id }, 'aria-expanded': String(open), title: cwd },
-      h('span', { className: 'chevron' }, open ? '▾' : '▸'),
-      h('span', { className: 'folder-name' }, folderName(cwd)),
-      h('span', { className: 'count' }, String(sessions.length)),
+      'div',
+      { className: 'folder-row' },
+      h(
+        'button',
+        { className: 'folder-head', data: { action: 'toggle', id, focus: id }, 'aria-expanded': String(open), title: cwd },
+        h('span', { className: 'chevron' }, open ? '▾' : '▸'),
+        h('span', { className: 'folder-name' }, folderName(cwd)),
+        h('span', { className: 'count' }, String(sessions.length)),
+      ),
+      h('button', { className: 'more', data: { action: 'new-here', cwd }, 'aria-label': newLabel, title: newLabel }, '+'),
     ),
     ...(open ? shown.map((session) => sessionRow(session, now)) : []),
     open &&
@@ -165,30 +162,18 @@ function folderGroup(accountId: string, cwd: string, sessions: SessionView[], no
   );
 }
 
-function accountGroup(account: AccountView, sessions: SessionView[], now: number): HTMLElement {
-  const open = Boolean(query) || !collapsed.has(account.id);
-  const newestFirst = [...sessions].sort((a, b) => b.lastActivity - a.lastActivity);
-  const pinned = query ? [] : newestFirst.filter((session) => session.pinned);
-  const folders = new Map<string, { cwd: string; sessions: SessionView[] }>();
-  for (const session of newestFirst) {
-    if (pinned.includes(session)) continue;
-    const id = session.cwd.toLowerCase();
-    const folder = folders.get(id) ?? { cwd: session.cwd, sessions: [] };
-    folder.sessions.push(session);
-    folders.set(id, folder);
-  }
-  const empty = !sessions.length && !query && account.signedIn;
+function accountRow(account: AccountView, now: number): HTMLElement {
+  const only = onlyAccount === account.id;
   return h(
     'section',
-    { className: 'account', data: { account: account.id } },
+    { className: `account${onlyAccount !== null && !only ? ' aside' : ''}`, data: { account: account.id }, style: `--tag:${accountColor(account.id)}` },
     h(
       'div',
       { className: 'account-head' },
       h(
         'button',
-        { className: 'account-name', data: { action: 'toggle', id: account.id, focus: account.id }, 'aria-expanded': String(open), title: account.configDir },
-        h('span', { className: 'chevron' }, open ? '▾' : '▸'),
-        h('span', {}, account.name),
+        { className: 'account-name', data: { action: 'only-account', focus: account.id }, 'aria-pressed': String(only), title: t('account.only') },
+        accountLabel(account),
       ),
       h('button', { className: 'more', data: { action: 'account-menu' }, 'aria-label': t('account.menu'), title: t('account.menu') }, '⋯'),
     ),
@@ -200,49 +185,66 @@ function accountGroup(account: AccountView, sessions: SessionView[], now: number
           h('span', { className: 'dim' }, t('account.notSignedIn')),
           h('button', { data: { action: 'sign-in' } }, t('account.signIn')),
         ),
-    ...(open
-      ? [
-          pinned.length > 0 &&
-            h(
-              'section',
-              { className: 'folder' },
-              h('div', { className: 'folder-head' }, h('span', { className: 'chevron' }, '★'), h('span', { className: 'folder-name' }, t('sidebar.pinned'))),
-              ...pinned.map((session) => sessionRow(session, now, true)),
-            ),
-          ...[...folders.values()].map((folder) => folderGroup(account.id, folder.cwd, folder.sessions, now)),
-          empty && h('p', { className: 'empty' }, t(store.app.indexing ? 'sidebar.indexing' : 'sidebar.noSessions')),
-        ]
-      : []),
   );
 }
+
+/** The folders of all accounts in one list, the most recently used first. */
+function folderGroups(sessions: SessionView[], now: number): HTMLElement[] {
+  const pinned = query ? [] : sessions.filter((session) => session.pinned);
+  const folders = new Map<string, { cwd: string; sessions: SessionView[] }>();
+  for (const session of sessions) {
+    if (pinned.includes(session)) continue;
+    const id = folderId(session.cwd);
+    const folder = folders.get(id) ?? { cwd: session.cwd, sessions: [] };
+    folder.sessions.push(session);
+    folders.set(id, folder);
+  }
+  const groups = [...folders].map(([id, folder]) => folderGroup(id, folder.cwd, folder.sessions, now));
+  if (!pinned.length) return groups;
+  const head = h('div', { className: 'folder-head' }, h('span', { className: 'chevron' }, '★'), h('span', { className: 'folder-name' }, t('sidebar.pinned')));
+  return [h('section', { className: 'folder' }, head, ...pinned.map((session) => sessionRow(session, now, true))), ...groups];
+}
+
+/** Replaces the content only when it changed, which keeps the scroll position, hover and focus. */
+function update(target: HTMLElement, content: HTMLElement): void {
+  if (content.innerHTML === drawn.get(target)) return;
+  drawn.set(target, content.innerHTML);
+  const focused = target.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
+  target.replaceChildren(...content.childNodes);
+  if (focused) target.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+const drawn = new Map<HTMLElement, string>();
 
 function draw(): void {
   // Replacing the rows under a pressed pointer would swallow the click.
   if (pointerDown) return;
   const { accounts } = store.app;
   const now = Date.now();
+  const { codeMode } = store.app.settings;
+  if (!findAccount(onlyAccount ?? '')) onlyAccount = null;
   const sessions = visibleSessions();
-  const groups = accounts
-    .map((account) => ({ account, sessions: sessions.filter((session) => session.accountId === account.id) }))
-    .filter(({ sessions: own }) => !query || own.length > 0);
 
   const content = h('div');
   if (!accounts.length) content.append(h('p', { className: 'empty' }, t('sidebar.noAccounts')));
   if (query && searching) content.append(h('p', { className: 'empty' }, t('sidebar.searching')));
-  else if (query && !groups.length) content.append(h('p', { className: 'empty' }, t('sidebar.noMatches', { query })));
-  content.append(...groups.map(({ account, sessions: own }) => accountGroup(account, own, now)));
-
-  if (content.innerHTML !== drawn) {
-    drawn = content.innerHTML;
-    const focused = (document.activeElement as HTMLElement | null)?.dataset.focus;
-    list.replaceChildren(...content.childNodes);
-    if (focused) list.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  else if (query && !sessions.length) content.append(h('p', { className: 'empty' }, t('sidebar.noMatches', { query })));
+  else if (!sessions.length && accounts.length) {
+    content.append(h('p', { className: 'empty' }, t(store.app.indexing ? 'sidebar.indexing' : codeMode ? 'sidebar.noCodeSessions' : 'sidebar.noSessions')));
   }
+  content.append(...folderGroups(sessions, now));
+
+  accountList.hidden = Boolean(query) || !accounts.length;
+  update(accountList, h('div', {}, ...accounts.map((account) => accountRow(account, now))));
+  update(folderList, content);
 
   newButton.replaceChildren(h('span', { className: 'plus' }, '+'), h('span', {}, t('sidebar.newSession')), h('kbd', {}, 'Ctrl T'));
+  modeSwitch.replaceChildren(h('span', { className: 'switch' }), h('span', {}, t('sidebar.codeMode')));
+  modeSwitch.setAttribute('aria-checked', String(codeMode));
+  modeSwitch.title = t('settings.codeModeHint');
+  news.replaceChildren(...updateBar());
   search.placeholder = t('sidebar.search');
   search.setAttribute('aria-label', t('sidebar.search'));
-  const archived = store.app.sessions.filter((session) => session.archived).length;
+  const archived = store.app.sessions.filter((session) => session.archived && listed(session)).length;
   footer.replaceChildren(
     h('button', { onClick: () => void addAccount() }, `+ ${t('sidebar.addAccount')}`),
     h('button', { onClick: () => void settingsDialog() }, t('sidebar.settings')),
@@ -271,7 +273,7 @@ function onClick(event: MouseEvent): void {
   const { left, bottom } = target.getBoundingClientRect();
   switch (target.dataset.action) {
     case 'open':
-      if (session) void openSession(session.key, event.ctrlKey);
+      if (session) void openSession(session.key, event.ctrlKey ? 'beside' : 'tab');
       break;
     case 'session-menu':
       if (session) openMenu(left, bottom + 2, sessionMenu(session));
@@ -284,6 +286,13 @@ function onClick(event: MouseEvent): void {
       break;
     case 'toggle':
       toggle(target.dataset.id!);
+      break;
+    case 'only-account':
+      onlyAccount = account && onlyAccount !== account.id ? account.id : null;
+      render();
+      break;
+    case 'new-here':
+      void newSession({ accountId: onlyAccount ?? undefined, cwd: target.dataset.cwd });
       break;
     case 'expand':
       if (!expanded.delete(target.dataset.id!)) expanded.add(target.dataset.id!);
@@ -316,11 +325,16 @@ export const focusSearch = (): void => {
 };
 
 export function mountSidebar(): void {
-  root.append(h('div', { className: 'brand' }, h('span', { className: 'prompt' }, '›_'), 'lora harness'), newButton, search, list, footer);
+  root.append(h('div', { className: 'brand' }, h('span', { className: 'prompt' }, '›_'), 'lora harness'), modeSwitch, newButton, search, list, news, footer);
   list.addEventListener('click', onClick);
   list.addEventListener('contextmenu', onContextMenu);
   list.addEventListener('keydown', moveFocus);
-  list.addEventListener('pointerdown', () => (pointerDown = true));
+  list.addEventListener('pointerdown', (event) => {
+    pointerDown = true;
+    const row = (event.target as HTMLElement).closest('.session-open')?.closest<HTMLElement>('[data-key]');
+    const session = findSession(row?.dataset.key ?? null);
+    if (session) beginDrag(event, { sessionKey: session.key }, sessionTitle(session), list);
+  });
   addEventListener('pointerup', () => {
     if (!pointerDown) return;
     // The click event comes right after this one.
