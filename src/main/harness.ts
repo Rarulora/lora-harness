@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import type {
   Account,
   AppState,
+  ContextUsage,
   OpenTabRequest,
   OpenTabResult,
   SearchHit,
@@ -16,6 +17,7 @@ import { updatedFrom } from '../shared/whats-new';
 import { ClaudeConfigReader, configFilePath } from './accounts/config-file';
 import { discoverAccounts } from './accounts/discovery';
 import { AccountService } from './accounts/service';
+import { parseContextUsage } from './hooks/context-usage';
 import { HookServer } from './hooks/server';
 import { type UserStatusLine, buildSessionSettings } from './hooks/session-settings';
 import { readUserStatusLine, runUserStatusLine } from './hooks/user-statusline';
@@ -90,6 +92,8 @@ export class Harness {
   private readonly runDirectory: string;
 
   private readonly contexts = new Map<string, TabContext>();
+  /** How full the context window is, by tab. */
+  private readonly contextUsage = new Map<string, ContextUsage>();
   private live = new Map<string, Map<string, LiveSession>>();
   private liveFingerprint = '';
   private liveTimer: NodeJS.Timeout | null = null;
@@ -238,6 +242,7 @@ export class Harness {
         status: live || tab ? this.statuses.resolve(id, live) : 'done',
         live: live !== undefined || tab !== null,
         tabId: tab?.id ?? null,
+        context: (tab && this.contextUsage.get(tab.id)) ?? null,
         pinned: meta.pinned ?? false,
         archived: meta.archived ?? false,
         unread: this.unread.has(key),
@@ -370,13 +375,22 @@ export class Harness {
     if (!tab || !context) return '';
     if (typeof payload.session_id === 'string') this.followSession(tab, payload.session_id);
     this.limits.applyStatusline(tab.accountId, tabId, payload);
+    this.setContextUsage(tabId, parseContextUsage(payload));
     return context.userStatusLine ? runUserStatusLine(context.userStatusLine.command, raw, tab.cwd, context.env) : '';
+  }
+
+  private setContextUsage(tabId: string, usage: ContextUsage | null): void {
+    if (JSON.stringify(this.contextUsage.get(tabId) ?? null) === JSON.stringify(usage)) return;
+    if (usage) this.contextUsage.set(tabId, usage);
+    else this.contextUsage.delete(tabId);
+    this.changed();
   }
 
   /** /clear and /resume switch a running terminal to another session. */
   private followSession(tab: Tab, sessionId: string): void {
     if (tab.sessionId === sessionId) return;
     tab.sessionId = sessionId;
+    this.contextUsage.delete(tab.id);
     this.changed();
   }
 
@@ -535,6 +549,7 @@ export class Harness {
   private onTabExit(tab: Tab, exitCode: number): void {
     if (tab.sessionId) this.statuses.forget(tab.sessionId);
     this.contexts.delete(tab.id);
+    this.contextUsage.delete(tab.id);
     this.limits.forgetTab(tab.id);
     void rm(join(this.runDirectory, `${tab.id}.json`), { force: true });
     this.ui.tabExit(tab.id, exitCode);

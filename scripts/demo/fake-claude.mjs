@@ -29,19 +29,27 @@ process.on('exit', () => rmSync(registry, { force: true }));
 
 const post = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify({ session_id: sessionId, ...body }) }).catch(() => undefined);
 const hook = (name, extra = {}) => settings && post(settings.hooks[name][0].hooks[0].url, { hook_event_name: name, ...extra });
-const statusline = (used) => {
+const statusline = (body) => {
   const url = settings && /"(http[^"]+)"/.exec(settings.statusLine.command)?.[1];
+  return url && post(url, body);
+};
+const limits = (used) => {
   const inTwoHours = Math.floor(Date.now() / 1000) + 7200;
-  const limits = {
+  return {
     five_hour: { used_percentage: used, resets_at: inTwoHours },
     seven_day: { used_percentage: 31, resets_at: inTwoHours + 86_400 },
   };
-  return url && post(url, { rate_limits: limits });
 };
+const contextWindow = (percent) => ({
+  context_window_size: 200_000,
+  used_percentage: percent,
+  current_usage: percent && { input_tokens: 1_000, cache_read_input_tokens: percent * 2_000 - 1_000 },
+});
 
 setStatus('idle');
 const scene = scenes[sessionId];
 process.stdout.write(scene?.text ?? `\r\n  demo session ${sessionId.slice(0, 8)}\r\n\r\n> `);
+if (scene) await statusline({ context_window: contextWindow(scene.context) });
 if (scene?.status === 'running') {
   setStatus('busy');
   await hook('UserPromptSubmit', { prompt: 'demo' });
@@ -71,7 +79,7 @@ process.stdin.on('data', async (data) => {
     return;
   }
   await wait(command === 'slow' ? 2500 : 300);
-  await statusline(64);
+  await statusline({ rate_limits: limits(64), context_window: contextWindow(command === '/compact' ? null : 42) });
   setStatus('idle');
   await hook('Stop');
   process.stdout.write('done\r\n> ');

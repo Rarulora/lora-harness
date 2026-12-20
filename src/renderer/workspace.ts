@@ -1,5 +1,6 @@
 import { accountTag } from './account-label';
 import { closeTab, focusTerminal, newSession, resumeAll, resumeTab, showTab, views } from './actions';
+import { contextMeter } from './context-meter';
 import { h } from './dom';
 import { beginDrag } from './drag';
 import { type Divider, type Layout, activeTab, arrange, equalize, moveDivider, splitOrZoom, tileAll, toggleZoom, visibleTabs } from './layout';
@@ -57,6 +58,7 @@ function drawTabs(): void {
     const tab = tabs.get(id);
     if (!tab) continue;
     const title = tabTitle(tab);
+    const session = findSession(tab.sessionKey);
     const active = id === activeTab(layout);
     strip.append(
       h(
@@ -65,9 +67,10 @@ function drawTabs(): void {
         h(
           'button',
           { className: 'tab-open', role: 'tab', 'aria-selected': String(active) },
-          statusMark(findSession(tab.sessionKey)),
+          statusMark(session),
           h('span', { className: 'title' }, title),
           accountTag(tab.accountId),
+          contextMeter(session),
         ),
         h('button', { className: 'tab-close', 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
       ),
@@ -218,6 +221,7 @@ function drawHead(id: string, head: HTMLElement): void {
     statusMark(session),
     h('span', { className: 'title', title: session?.cwd ? `${tabTitle(tab)}\n${session.cwd}` : tabTitle(tab) }, tabTitle(tab)),
     accountTag(tab.accountId),
+    contextMeter(session),
     h('button', { className: 'zoom-icon', data: { action: 'zoom' }, 'aria-label': zoomLabel, title: zoomLabel }),
     h('button', { data: { action: 'close' }, 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
   );

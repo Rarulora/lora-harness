@@ -5,6 +5,16 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+export const percentText = (percent: number, language: Language): string =>
+  new Intl.NumberFormat(language, { style: 'percent' }).format(percent / 100);
+
+/** "840", "84k", "1.2M", written the way Claude Code does. */
+export function tokenCount(tokens: number, language: Language): string {
+  if (tokens < 1_000) return String(tokens);
+  if (tokens < 999_500) return `${Math.round(tokens / 1_000)}k`;
+  return `${new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(tokens / 1_000_000)}M`;
+}
+
 /** "5m", "3h", "2d", then a date. */
 export function ago(time: number, now: number, language: Language): string {
   if (!time) return '';

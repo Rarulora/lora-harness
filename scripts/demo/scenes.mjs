@@ -16,6 +16,7 @@ export const demoIds = {
 export const scenes = {
   [demoIds.cart]: {
     status: 'running',
+    context: 46,
     text: screen(
       `${dim('>')} The cart total is wrong when a coupon covers the whole order.`,
       '',
@@ -43,6 +44,7 @@ export const scenes = {
   },
   [demoIds.export]: {
     status: 'waiting',
+    context: 81,
     text: screen(
       `${dim('>')} Add a CSV export to the monthly report.`,
       '',

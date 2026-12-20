@@ -34,6 +34,14 @@ export interface AccountView extends Account {
   limits: AccountLimits;
 }
 
+export interface ContextUsage {
+  /** 0-100, as Claude Code reports it: 100 is the point where it compacts the conversation by itself. */
+  usedPercent: number;
+  tokens: number;
+  /** The most the model can hold, or null when not reported. */
+  windowSize: number | null;
+}
+
 export type SessionStatus = 'running' | 'waiting' | 'done';
 
 export interface SessionView {
@@ -50,6 +58,8 @@ export interface SessionView {
   live: boolean;
   /** The tab in this app that shows the session, if any. */
   tabId: string | null;
+  /** Null when the session is not open in this app or Claude Code has not reported it. */
+  context: ContextUsage | null;
   pinned: boolean;
   archived: boolean;
   unread: boolean;

@@ -1,7 +1,7 @@
 import { isLimitReached, limitsAt } from '../shared/limits';
 import type { AccountView, LimitWindow } from '../shared/types';
 import { h } from './dom';
-import { clock } from './format';
+import { clock, percentText } from './format';
 import { store, t } from './store';
 
 const level = (percent: number) => (percent >= 100 ? 'full' : percent >= 80 ? 'high' : 'ok');
@@ -10,7 +10,7 @@ function bar(label: string, longLabel: string, window: LimitWindow, now: number,
   const { language } = store.app.settings;
   const percent = window.usedPercent === null ? null : Math.floor(window.usedPercent);
   const reset = window.resetsAt === null ? t('limit.resetUnknown') : t('limit.resets', { time: clock(window.resetsAt, now, language) });
-  const value = percent === null ? t('limit.unknown') : new Intl.NumberFormat(language, { style: 'percent' }).format(percent / 100);
+  const value = percent === null ? t('limit.unknown') : percentText(percent, language);
   return h(
     'div',
     { className: `limit ${percent === null ? 'unknown' : level(percent)}` },

@@ -116,6 +116,29 @@ test('follows hooks: running, waiting, unread, and live limits', async () => {
   await expect(account('client').locator('.limit-value')).toHaveText(['64%', '31%']);
 });
 
+test('shows how full the context window of each terminal is', async () => {
+  await open('Contact form validation');
+  const inTab = tab('Contact form validation').locator('.context');
+  await expect(inTab).toBeHidden();
+  await page.keyboard.type('go\r');
+  await expect(inTab.locator('.context-value')).toHaveText('42%');
+  await expect(inTab).toHaveAttribute('title', /84k tokens[^]*200k tokens/);
+
+  await session('CSV export for monthly report').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open side by side' }).click();
+  const inPane = pane('CSV export for monthly report').locator('.context');
+  await expect(inPane).toHaveClass(/high/);
+  await expect(inPane.locator('.context-value')).toHaveText('81%');
+  await expect(inPane.locator('.context-tokens')).toHaveText('162k');
+  await expect(pane('Contact form validation').locator('.context-value')).toHaveText('42%');
+
+  await pane('Contact form validation').locator('.terminal-host').click();
+  await page.keyboard.type('/compact\r');
+  await expect(pane('Contact form validation').locator('.context')).toHaveClass(/unknown/);
+  await page.keyboard.type('exit\r');
+  await expect(pane('Contact form validation').locator('.context')).toHaveCount(0);
+});
+
 test('searches names and conversations', async () => {
   await page.locator('#search').fill('token bucket');
   await expect(page.locator('.session')).toHaveCount(1);
@@ -397,12 +420,13 @@ test('offers an update, shows its progress and asks before it stops a working se
 });
 
 test("shows what's new once after an update, and any time from the settings", async () => {
+  const versions: number = JSON.parse(readFileSync('src/i18n/whats-new.json', 'utf8')).length;
   await expect(page.locator('dialog')).toHaveCount(0);
   await app.close();
   writeFileSync(join(demo.userData, 'news.json'), JSON.stringify({ seenVersion: '0.1.0' }));
   await launch();
   await expect(page.locator('dialog h2')).toHaveText("What’s new");
-  await expect(page.locator('dialog h3')).toHaveCount(1);
+  await expect(page.locator('dialog h3')).toHaveCount(versions - 1);
   await page.keyboard.press('Escape');
   await app.close();
   await launch();
@@ -412,5 +436,5 @@ test("shows what's new once after an update, and any time from the settings", as
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.locator('dialog')).toContainText('Updates work only in the installed app.');
   await page.getByRole('button', { name: "What’s new" }).click();
-  await expect(page.locator('dialog h3')).toHaveCount(2);
+  await expect(page.locator('dialog h3')).toHaveCount(versions);
 });

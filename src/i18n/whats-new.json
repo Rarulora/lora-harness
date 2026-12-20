@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.1",
+    "date": "2026-12-20",
+    "en": [
+      "Every open terminal shows how full its context window is, in its tab and in its title bar. It updates after each answer.",
+      "The meter turns yellow at 75% and red at 90%. Point at it to see the number of tokens and the limit of the model."
+    ],
+    "tr": [
+      "Açık her terminalin context window doluluğu sekmesinde ve başlığında görünüyor. Her yanıttan sonra güncellenir.",
+      "Gösterge %75’te sarıya, %90’da kırmızıya döner. Üzerine gelince token sayısı ve modelin sınırı yazar."
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-12-20",
     "en": [
