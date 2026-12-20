@@ -1,0 +1,36 @@
+# dependencies and build output
+node_modules/
+dist/
+release/
+out/
+*.tsbuildinfo
+
+# test output
+test-results/
+playwright-report/
+coverage/
+
+# anything that belongs to a person or a machine, never to the repository
+.env
+.env.*
+*.local
+*.local.*
+*.log
+.claude/
+.claude-*/
+.claude.json*
+.credentials.json
+.lora-harness/
+*.jsonl
+*.key
+*.pem
+*.pfx
+user-data/
+
+# editors and OS
+.vscode/
+.idea/
+.serena/
+Thumbs.db
+desktop.ini
+.DS_Store

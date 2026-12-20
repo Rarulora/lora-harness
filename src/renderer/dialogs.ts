@@ -1,0 +1,347 @@
+import { languages } from '../i18n';
+import { isLimitReached, limitsAt, suggestAccount } from '../shared/limits';
+import { folderName } from '../shared/text';
+import type { AccountView, Language, SessionView } from '../shared/types';
+import { h } from './dom';
+import { limitBars } from './limit-bars';
+import { findAccount, preferences, sessionTitle, store, t } from './store';
+import { toast } from './toast';
+
+/** Shows a modal dialog. `close` resolves the promise; Escape resolves it with null. */
+function modal<T>(title: string, build: (close: (value: T | null) => void) => Node[], className = ''): Promise<T | null> {
+  return new Promise((resolve) => {
+    const before = document.activeElement as HTMLElement | null;
+    const dialog = h('dialog', { className });
+    let result: T | null = null;
+    const close = (value: T | null) => {
+      result = value;
+      dialog.close();
+    };
+    dialog.append(h('h2', {}, title), ...build(close));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (before?.isConnected) before.focus();
+      resolve(result);
+    });
+    dialog.addEventListener('pointerdown', (event) => {
+      if (event.target === dialog) close(null);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[autofocus]')?.focus();
+  });
+}
+
+export const isDialogOpen = (): boolean => document.querySelector('dialog[open]') !== null;
+
+const actions = (...buttons: Node[]) => h('div', { className: 'actions' }, ...buttons);
+const cancelButton = (close: (value: null) => void, focus = false) =>
+  h('button', { type: 'button', autofocus: focus, onClick: () => close(null) }, t('common.cancel'));
+
+export async function confirmDialog(title: string, body: string, confirm: string, danger = true): Promise<boolean> {
+  const answer = await modal<true>(title, (close) => [
+    h('p', {}, body),
+    actions(
+      cancelButton(close, true),
+      h('button', { type: 'button', className: danger ? 'danger' : 'primary', onClick: () => close(true) }, confirm),
+    ),
+  ]);
+  return answer === true;
+}
+
+export function promptDialog(title: string, label: string, value: string): Promise<string | null> {
+  return modal<string>(title, (close) => {
+    const input = h('input', { type: 'text', value, autofocus: true, maxLength: 200 });
+    queueMicrotask(() => input.select());
+    return [
+      h(
+        'form',
+        {
+          onSubmit: (event: Event) => {
+            event.preventDefault();
+            if (input.value.trim()) close(input.value.trim());
+          },
+        },
+        h('label', { className: 'field' }, h('span', {}, label), input),
+        actions(cancelButton(close), h('button', { type: 'submit', className: 'primary' }, t('common.save'))),
+      ),
+    ];
+  });
+}
+
+/** Resolves with the account to sign in to, or null. */
+export async function addAccountDialog(): Promise<string | null> {
+  const choice = await modal<{ name: string } | 'existing'>(t('account.addTitle'), (close) => {
+    const input = h('input', { type: 'text', autofocus: true, maxLength: 60, placeholder: t('account.namePlaceholder'), required: true });
+    return [
+      h('p', {}, t('account.addBody')),
+      h(
+        'form',
+        {
+          onSubmit: (event: Event) => {
+            event.preventDefault();
+            if (input.value.trim()) close({ name: input.value.trim() });
+          },
+        },
+        h('label', { className: 'field' }, h('span', {}, t('account.name')), input),
+        actions(
+          h('button', { type: 'button', className: 'link', onClick: () => close('existing') }, t('account.addExisting')),
+          h('span', { className: 'spacer' }),
+          cancelButton(close),
+          h('button', { type: 'submit', className: 'primary' }, t('account.addConfirm')),
+        ),
+      ),
+    ];
+  });
+  if (choice === null) return null;
+  if (choice !== 'existing') return (await window.lora.addAccount(choice.name)).id;
+  const account = await window.lora.addExistingAccount();
+  if (!account) return null;
+  const state = await window.lora.getState();
+  return state.accounts.find(({ id }) => id === account.id)?.signedIn ? null : account.id;
+}
+
+export interface NewSessionChoice {
+  accountId: string;
+  cwd: string;
+}
+
+function recentFolders(accountId: string): string[] {
+  const newestFirst = [...store.app.sessions].filter((session) => session.cwd).sort((a, b) => b.lastActivity - a.lastActivity);
+  const own = newestFirst.filter((session) => session.accountId === accountId);
+  return [...new Set([...own, ...newestFirst].map((session) => session.cwd))].slice(0, 8);
+}
+
+export function newSessionDialog(initial: { accountId?: string | undefined; cwd?: string | undefined }): Promise<NewSessionChoice | null> {
+  const accounts = store.app.accounts;
+  const remembered = preferences.get('lastAccount', '');
+  let accountId = (findAccount(initial.accountId ?? '') ?? findAccount(remembered) ?? accounts[0])?.id ?? '';
+
+  return modal<NewSessionChoice>(
+    t('newSession.title'),
+    (close) => {
+      const folder = h('input', {
+        type: 'text',
+        value: initial.cwd ?? recentFolders(accountId)[0] ?? '',
+        placeholder: t('newSession.folderPlaceholder'),
+        spellcheck: false,
+        required: true,
+      });
+      const accountList = h('div', { className: 'choices', role: 'radiogroup', 'aria-label': t('newSession.account') });
+      const advice = h('div', { className: 'advice', role: 'status' });
+      const recent = h('div', { className: 'recent', role: 'group', 'aria-label': t('newSession.recent') });
+
+      const draw = () => {
+        const now = Date.now();
+        accountList.replaceChildren(
+          ...accounts.map((account: AccountView) =>
+            h(
+              'label',
+              { className: 'choice' },
+              h('input', {
+                type: 'radio',
+                name: 'account',
+                value: account.id,
+                checked: account.id === accountId,
+                autofocus: account.id === accountId,
+                onChange: () => {
+                  accountId = account.id;
+                  draw();
+                  accountList.querySelector<HTMLInputElement>('input:checked')?.focus();
+                },
+              }),
+              h('span', { className: 'choice-name' }, account.name),
+              account.signedIn ? limitBars(account, now, true) : h('span', { className: 'dim' }, t('account.notSignedIn')),
+            ),
+          ),
+        );
+
+        const current = findAccount(accountId);
+        const other = suggestAccount(accounts, accountId, now);
+        advice.replaceChildren();
+        if (current && isLimitReached(current.limits, now)) {
+          advice.append(h('p', {}, t('newSession.limitReached', { account: current.name })));
+          if (other) {
+            const { fiveHour, weekly } = limitsAt(other.limits, now);
+            const percent = Math.floor(Math.max(fiveHour.usedPercent ?? 0, weekly.usedPercent ?? 0));
+            advice.append(
+              h('p', {}, t('newSession.limitSuggest', { account: other.name, percent })),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  onClick: () => {
+                    accountId = other.id;
+                    draw();
+                  },
+                },
+                t('newSession.useSuggested', { account: other.name }),
+              ),
+            );
+          } else {
+            advice.append(h('p', {}, t('newSession.limitNoOther')));
+          }
+        }
+
+        recent.replaceChildren(
+          ...recentFolders(accountId).map((path) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                title: path,
+                className: path === folder.value ? 'selected' : '',
+                onClick: () => {
+                  folder.value = path;
+                  draw();
+                },
+              },
+              h('span', {}, folderName(path)),
+              h('span', { className: 'dim path' }, path),
+            ),
+          ),
+        );
+      };
+      draw();
+
+      return [
+        h(
+          'form',
+          {
+            onSubmit: (event: Event) => {
+              event.preventDefault();
+              const cwd = folder.value.trim().replace(/^"|"$/g, '');
+              if (!cwd || !accountId) return;
+              preferences.set('lastAccount', accountId);
+              close({ accountId, cwd });
+            },
+          },
+          h('div', { className: 'field' }, h('span', {}, t('newSession.account')), accountList),
+          advice,
+          h(
+            'div',
+            { className: 'field' },
+            h('span', {}, t('newSession.folder')),
+            h(
+              'div',
+              { className: 'with-button' },
+              folder,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  onClick: async () => {
+                    const picked = await window.lora.pickFolder();
+                    if (picked) folder.value = picked;
+                    draw();
+                  },
+                },
+                t('common.browse'),
+              ),
+            ),
+            recent,
+          ),
+          actions(cancelButton(close), h('button', { type: 'submit', className: 'primary' }, t('newSession.start'))),
+        ),
+      ];
+    },
+    'wide',
+  );
+}
+
+export const confirmOpenLive = (session: SessionView): Promise<boolean> =>
+  confirmDialog(t('session.liveTitle'), t('session.liveBody', { title: sessionTitle(session) }), t('session.liveConfirm'));
+
+export async function settingsDialog(): Promise<void> {
+  const { settings, version } = store.app;
+  const update = window.lora.updateSettings;
+  const toggle = (name: 'remoteControl' | 'notifications', label: string, hint: string) =>
+    h(
+      'label',
+      { className: 'toggle' },
+      h('input', {
+        type: 'checkbox',
+        checked: settings[name],
+        onChange: (event: Event) => void update({ [name]: (event.target as HTMLInputElement).checked }),
+      }),
+      h('span', {}, label, h('small', {}, hint)),
+    );
+
+  const reopen = await modal<'reopen'>(t('settings.title'), (close) => {
+    const language = h(
+      'select',
+      {
+        onChange: async () => {
+          await update({ language: language.value as Language });
+          store.app.settings = { ...store.app.settings, language: language.value as Language };
+          close('reopen');
+        },
+      },
+      ...languages.map(({ id, name }) => h('option', { value: id, selected: id === settings.language }, name)),
+    );
+    const fontSize = h('input', {
+      type: 'number',
+      min: '9',
+      max: '24',
+      value: String(settings.fontSize),
+      onChange: () => {
+        const size = Math.min(24, Math.max(9, Math.round(Number(fontSize.value)) || 14));
+        fontSize.value = String(size);
+        void update({ fontSize: size });
+      },
+    });
+    const claudePath = h('input', {
+      type: 'text',
+      value: settings.claudePath,
+      spellcheck: false,
+      onChange: () => void update({ claudePath: claudePath.value.trim() }),
+    });
+    return [
+      h('label', { className: 'field' }, h('span', {}, t('settings.language')), language),
+      toggle('remoteControl', t('settings.remoteControl'), t('settings.remoteControlHint')),
+      toggle('notifications', t('settings.notifications'), t('settings.notificationsHint')),
+      h('label', { className: 'field' }, h('span', {}, t('settings.fontSize')), fontSize),
+      h(
+        'div',
+        { className: 'field' },
+        h('span', {}, t('settings.claudePath')),
+        h(
+          'div',
+          { className: 'with-button' },
+          claudePath,
+          h(
+            'button',
+            {
+              type: 'button',
+              onClick: async () => {
+                const picked = await window.lora.pickClaude();
+                if (!picked) return;
+                claudePath.value = picked;
+                await update({ claudePath: picked });
+              },
+            },
+            t('common.browse'),
+          ),
+        ),
+        h('small', {}, t('settings.claudePathHint')),
+      ),
+      h(
+        'div',
+        { className: 'field' },
+        h('span', {}, t('settings.accounts')),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'fit',
+            onClick: async () => toast(t('settings.rescanResult', { count: await window.lora.rescanAccounts() })),
+          },
+          t('settings.rescan'),
+        ),
+      ),
+      h('p', { className: 'dim' }, t('settings.about', { version })),
+      actions(h('button', { type: 'button', className: 'primary', onClick: () => close(null) }, t('common.close'))),
+    ];
+  });
+  if (reopen) await settingsDialog();
+}
