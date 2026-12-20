@@ -33,6 +33,7 @@ export class SessionIndex {
   private timer: NodeJS.Timeout | null = null;
   private debounce: NodeJS.Timeout | null = null;
   private scanning: Promise<void> | null = null;
+  private unsaved = false;
   ready = false;
 
   constructor(
@@ -55,6 +56,7 @@ export class SessionIndex {
     if (this.debounce) clearTimeout(this.debounce);
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
+    if (this.unsaved) this.save();
   }
 
   list(): IndexedSession[] {
@@ -66,7 +68,7 @@ export class SessionIndex {
   }
 
   remove(key: string): void {
-    this.sessions.delete(key);
+    this.forget(key);
     this.save();
     this.onChange();
   }
@@ -79,12 +81,20 @@ export class SessionIndex {
 
   private async scanAll(): Promise<void> {
     const accounts = this.accounts();
+    this.unwatchOthers(accounts);
+    // A session that the watcher finds during this scan is not in the folder listing, but it is there.
+    const before = [...this.sessions.values()];
     const present = new Set<string>();
     let dirty = false;
     for (const account of accounts) {
       await this.watch(account);
       const root = join(account.configDir, 'projects');
-      const folders = await readdir(root).catch(() => [] as string[]);
+      const folders = await readdir(root).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? [] : null));
+      if (!folders) {
+        // The folder cannot be read right now. That does not mean its sessions are gone.
+        for (const { accountId, key } of before) if (accountId === account.id) present.add(key);
+        continue;
+      }
       const files: string[] = [];
       await eachLimited(folders, 16, async (folder) => {
         for (const name of await readdir(join(root, folder)).catch(() => [] as string[])) {
@@ -97,20 +107,26 @@ export class SessionIndex {
       });
       if (dirty) this.onChange();
     }
-    for (const key of [...this.sessions.keys()]) {
-      if (!present.has(key)) {
-        this.sessions.delete(key);
-        dirty = true;
-      }
-    }
+    for (const { key } of before) if (!present.has(key) && this.forget(key)) dirty = true;
     const first = !this.ready;
     this.ready = true;
-    if (dirty) this.save();
+    if (this.unsaved) this.save();
     if (dirty || first) this.onChange();
   }
 
+  private forget(key: string): boolean {
+    const known = this.sessions.delete(key);
+    this.unsaved ||= known;
+    return known;
+  }
+
   private save(): void {
-    this.cache.set({ version: CACHE_VERSION, sessions: [...this.sessions.values()] });
+    try {
+      this.cache.set({ version: CACHE_VERSION, sessions: [...this.sessions.values()] });
+      this.unsaved = false;
+    } catch {
+      // Only a cache. The next scan tries again.
+    }
   }
 
   private async update(account: Account, path: string): Promise<boolean> {
@@ -118,12 +134,31 @@ export class SessionIndex {
     if (!id) return false;
     const key = sessionKey(account.id, id);
     const info = await stat(path).catch(() => null);
-    if (!info) return this.sessions.delete(key);
+    if (!info) return this.forget(key);
     const known = this.sessions.get(key);
     if (known && known.path === path && known.size === info.size && known.modifiedAt === info.mtimeMs) return false;
-    const summary = await readTranscript(path, info.size, info.mtimeMs, basename(dirname(path))).catch(() => null);
+    let summary: TranscriptSummary | null;
+    try {
+      summary = await readTranscript(path, info.size, info.mtimeMs, basename(dirname(path)), known?.path === path ? known : undefined);
+    } catch {
+      // Another program has the file open. What is known stays, and the next scan reads it again.
+      return false;
+    }
+    // A scan and a change can read the same file at once. The newer reading stays.
+    const current = this.sessions.get(key);
+    if (current && current !== known && current.modifiedAt > info.mtimeMs) return false;
     this.sessions.set(key, { key, id, accountId: account.id, path, size: info.size, modifiedAt: info.mtimeMs, summary });
+    this.unsaved = true;
     return true;
+  }
+
+  private unwatchOthers(accounts: Account[]): void {
+    const roots = new Set(accounts.map(({ configDir }) => join(configDir, 'projects')));
+    for (const [root, watcher] of this.watchers) {
+      if (roots.has(root)) continue;
+      watcher.close();
+      this.watchers.delete(root);
+    }
   }
 
   private async watch(account: Account): Promise<void> {

@@ -1,9 +1,9 @@
 import { join } from 'node:path';
 import { BrowserWindow, screen } from 'electron';
+import { frameColors } from '../shared/themes';
+import type { ThemeId } from '../shared/types';
 import { JsonStore } from './util/json-store';
 
-const BACKGROUND = '#0c0e0f';
-const FOREGROUND = '#8b938f';
 export const TITLE_BAR_HEIGHT = 38;
 
 interface Saved {
@@ -17,15 +17,40 @@ const isOnScreen = (bounds: Electron.Rectangle) =>
     return x > workArea.x && x < workArea.x + workArea.width && bounds.y >= workArea.y - 20 && bounds.y < workArea.y + workArea.height - 60;
   });
 
-export function createWindow(storePath: string): BrowserWindow {
+const MIN_SIZE = { width: 820, height: 480 };
+const MINI_SIZE = { width: 380, height: 460 };
+/** Where the window was before it became small, so that is what is saved and where it goes back to. */
+const beforeMini = new WeakMap<BrowserWindow, Saved>();
+
+export function setMiniMode(window: BrowserWindow, on: boolean): void {
+  const saved = beforeMini.get(window);
+  if (on === (saved !== undefined)) return;
+  if (on) {
+    beforeMini.set(window, { bounds: window.getNormalBounds(), maximized: window.isMaximized() });
+    if (window.isMaximized()) window.unmaximize();
+    const { workArea } = screen.getDisplayMatching(window.getBounds());
+    window.setMinimumSize(300, 200);
+    window.setBounds({ ...MINI_SIZE, x: workArea.x + workArea.width - MINI_SIZE.width - 16, y: workArea.y + 16 });
+    window.setAlwaysOnTop(true, 'floating');
+    return;
+  }
+  beforeMini.delete(window);
+  window.setAlwaysOnTop(false);
+  window.setMinimumSize(MIN_SIZE.width, MIN_SIZE.height);
+  if (saved!.bounds) window.setBounds(saved!.bounds);
+  if (saved!.maximized) window.maximize();
+}
+
+export function createWindow(storePath: string, theme: ThemeId): BrowserWindow {
+  const { background: BACKGROUND, symbols: FOREGROUND } = frameColors[theme] ?? frameColors.night;
   const store = new JsonStore<Saved>(storePath, { bounds: null, maximized: false });
   const { bounds, maximized } = store.get();
   const window = new BrowserWindow({
     width: 1360,
     height: 840,
     ...(bounds && isOnScreen(bounds) ? bounds : {}),
-    minWidth: 820,
-    minHeight: 480,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     title: 'Lora Harness',
     backgroundColor: BACKGROUND,
     show: false,
@@ -43,7 +68,7 @@ export function createWindow(storePath: string): BrowserWindow {
   });
   if (maximized) window.maximize();
   window.once('ready-to-show', () => window.show());
-  window.on('close', () => store.set({ bounds: window.getNormalBounds(), maximized: window.isMaximized() }));
+  window.on('close', () => store.set(beforeMini.get(window) ?? { bounds: window.getNormalBounds(), maximized: window.isMaximized() }));
 
   // The window only ever shows its own page.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

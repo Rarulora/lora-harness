@@ -382,14 +382,14 @@ test('offers an update, shows its progress and asks before it stops a working se
     const send = webContents.send.bind(webContents);
     webContents.send = (channel, ...args) => {
       const { update } = globalThis as unknown as { update?: object };
-      send(channel, ...(channel === 'state' && update ? [{ ...args[0], update }] : args));
+      send(channel, ...(channel === 'state' && update ? [JSON.stringify({ ...JSON.parse(args[0]), update })] : args));
     };
   });
   const show = async (update: object) => {
     const state = await page.evaluate(() => (window as unknown as { lora: { getState(): Promise<object> } }).lora.getState());
     await app.evaluate(({ BrowserWindow }, next) => {
       (globalThis as unknown as { update: object }).update = next.update;
-      BrowserWindow.getAllWindows()[0]!.webContents.send('state', next.state);
+      BrowserWindow.getAllWindows()[0]!.webContents.send('state', JSON.stringify(next.state));
     }, { state, update });
   };
   const base = { version: '9.0.0', percent: 0, error: null };

@@ -16,6 +16,8 @@ type Line = Record<string, unknown>;
 
 const FIRST_CHUNK = 256 * 1024;
 const MAX_CHUNK = 4 * 1024 * 1024;
+/** How far before the known end reading starts again, for a line that was only half written then. */
+const OVERLAP = 64 * 1024;
 const MAX_PROMPT = 160;
 
 function parseLines(text: string): Line[] {
@@ -63,51 +65,86 @@ function pickCwd(lines: Line[], projectFolder: string): string | null {
   return all.find((cwd) => projectFolderName(cwd) === projectFolder) ?? all[0] ?? null;
 }
 
+/** The newest value in `lines`, or null. */
+function findLast(lines: Line[], read: (line: Line) => string | null): string | null {
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const value = read(lines[index]!);
+    if (value) return value;
+  }
+  return null;
+}
+
+const timeOf = (line: Line) => (isMessage(line) ? text(line.timestamp) : null);
+const branchOf = (line: Line) => text(line.gitBranch);
+const customTitleOf = (line: Line) => (line.type === 'custom-title' ? text(line.customTitle) : null);
+const aiTitleOf = (line: Line) => (line.type === 'ai-title' ? text(line.aiTitle) : null);
+const summaryOf = (line: Line) => (line.type === 'summary' ? text(line.summary) : null);
+// Claude Code repeats this line through the file. Without it the session uses the ordinary tools.
+const codeModeOf = (line: Line) => (line.type === 'repl-mode' ? String(line.replMode) : null);
+
+function firstPromptOf(lines: Line[]): string | null {
+  for (const line of lines) {
+    const prompt = promptText(line);
+    if (prompt) return prompt.replace(/\s+/g, ' ').slice(0, MAX_PROMPT);
+  }
+  return null;
+}
+
 export function summarize(head: Line[], tail: Line[], projectFolder: string, fallbackTime: number): TranscriptSummary | null {
   if (!head.some(isMessage) && !tail.some(isMessage)) return null;
   const cwd = pickCwd(head, projectFolder) ?? pickCwd(tail, projectFolder);
   if (!cwd) return null;
 
-  const last = (read: (line: Line) => string | null): string | null => {
-    for (const lines of [tail, head]) {
-      for (let index = lines.length - 1; index >= 0; index--) {
-        const value = read(lines[index]!);
-        if (value) return value;
-      }
-    }
-    return null;
-  };
-  let firstPrompt: string | null = null;
-  for (const line of [...head, ...tail]) if ((firstPrompt = promptText(line))) break;
-
-  const time = Date.parse(last((line) => (isMessage(line) ? text(line.timestamp) : null)) ?? '');
-  const branch = last((line) => text(line.gitBranch));
+  const last = (read: (line: Line) => string | null) => findLast(tail, read) ?? findLast(head, read);
+  const time = Date.parse(last(timeOf) ?? '');
+  const branch = last(branchOf);
   return {
     cwd,
     branch: branch === 'HEAD' ? null : branch,
-    customTitle: last((line) => (line.type === 'custom-title' ? text(line.customTitle) : null)),
-    autoTitle:
-      last((line) => (line.type === 'ai-title' ? text(line.aiTitle) : null)) ??
-      last((line) => (line.type === 'summary' ? text(line.summary) : null)),
-    firstPrompt: firstPrompt ? firstPrompt.replace(/\s+/g, ' ').slice(0, MAX_PROMPT) : null,
+    customTitle: last(customTitleOf),
+    autoTitle: last(aiTitleOf) ?? last(summaryOf),
+    firstPrompt: firstPromptOf(head) ?? firstPromptOf(tail),
     lastActivity: Number.isNaN(time) ? fallbackTime : time,
-    // Claude Code repeats this line through the file. Without it the session uses the ordinary tools.
-    codeMode: last((line) => (line.type === 'repl-mode' ? String(line.replMode) : null)) === 'true',
+    codeMode: last(codeModeOf) === 'true',
+  };
+}
+
+/** The summary after `added` was written to the end of the file. */
+export function extend(known: TranscriptSummary, added: Line[]): TranscriptSummary {
+  const time = Date.parse(findLast(added, timeOf) ?? '');
+  const branch = findLast(added, branchOf);
+  const codeMode = findLast(added, codeModeOf);
+  return {
+    cwd: known.cwd,
+    branch: branch === null ? known.branch : branch === 'HEAD' ? null : branch,
+    customTitle: findLast(added, customTitleOf) ?? known.customTitle,
+    autoTitle: findLast(added, aiTitleOf) ?? known.autoTitle,
+    firstPrompt: known.firstPrompt ?? firstPromptOf(added),
+    lastActivity: Number.isNaN(time) ? known.lastActivity : time,
+    codeMode: codeMode === null ? known.codeMode : codeMode === 'true',
   };
 }
 
 /**
  * Reads only the start and the end of a transcript, because transcripts can be hundreds of megabytes.
- * Claude Code repeats titles near the end of the file.
+ * Claude Code repeats titles near the end of the file. A session that is being worked in changes several times
+ * a second, so of a file that has only grown since `known` just the new lines are read.
  */
 export async function readTranscript(
   path: string,
   size: number,
   modifiedAt: number,
   projectFolder: string,
+  known?: { size: number; summary: TranscriptSummary | null },
 ): Promise<TranscriptSummary | null> {
   const file = await open(path, 'r');
   try {
+    if (known?.summary && size > known.size && size - known.size <= MAX_CHUNK) {
+      const start = Math.max(0, known.size - OVERLAP);
+      const added = parseLines(await readChunk(file, start, size - start));
+      // A title from an old version of Claude Code counts only when no newer kind of title is anywhere in the file.
+      if (!added.some(summaryOf)) return extend(known.summary, added);
+    }
     let head: Line[] = [];
     for (let length = FIRST_CHUNK; ; length *= 4) {
       head = parseLines(await readChunk(file, 0, Math.min(length, size)));

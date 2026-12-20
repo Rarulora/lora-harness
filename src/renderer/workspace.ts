@@ -1,14 +1,16 @@
 import { accountTag } from './account-label';
-import { closeTab, focusTerminal, newSession, resumeAll, resumeTab, showTab, views } from './actions';
+import { isLimitReached, suggestAccount } from '../shared/limits';
+import { closeTab, focusTerminal, handoffSession, newSession, resumeAll, resumeTab, showTab, views } from './actions';
+import { toggleInbox, waitingApprovals } from './approvals';
 import { contextMeter } from './context-meter';
-import { h } from './dom';
+import { type Part, drawParts, h, part } from './dom';
 import { beginDrag } from './drag';
 import { type Divider, type Layout, activeTab, arrange, equalize, moveDivider, splitOrZoom, tileAll, toggleZoom, visibleTabs } from './layout';
 import { openMenu } from './menu';
 import { saveTabs } from './saved-tabs';
 import { tabMenu } from './session-menu';
 import { statusMark } from './status';
-import { findSession, onRender, render, store, t, tabTitle } from './store';
+import { type UiTab, findAccount, findSession, onRender, render, store, t, tabTitle } from './store';
 
 const FIT_DELAY_MS = 40;
 
@@ -48,44 +50,60 @@ function focusPane(id: string): void {
 let pressed = false;
 let beforeClick: Layout = store.layout;
 
+const strip = h('div', { className: 'tabs', role: 'tablist' });
+
+function tabElement(tab: UiTab, active: boolean, visible: boolean): HTMLElement {
+  const title = tabTitle(tab);
+  const session = findSession(tab.sessionKey);
+  return h(
+    'div',
+    { className: `tab${active ? ' active' : ''}${visible ? ' visible' : ''}${tab.restored ? ' restored' : ''}`, data: { tab: tab.id }, title },
+    h(
+      'button',
+      { className: 'tab-open', role: 'tab', 'aria-selected': String(active), data: { focus: tab.id } },
+      statusMark(session),
+      h('span', { className: 'title' }, title),
+      accountTag(tab.accountId),
+      contextMeter(session),
+    ),
+    h('button', { className: 'tab-close', 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
+  );
+}
+
 function drawTabs(): void {
   // Replacing the tabs under a pressed pointer would swallow the click.
   if (pressed) return;
   const { layout, tabs } = store;
-  const visible = visibleTabs(layout);
-  const strip = h('div', { className: 'tabs', role: 'tablist' });
-  for (const id of layout.tabs) {
-    const tab = tabs.get(id);
-    if (!tab) continue;
-    const title = tabTitle(tab);
-    const session = findSession(tab.sessionKey);
-    const active = id === activeTab(layout);
-    strip.append(
-      h(
-        'div',
-        { className: `tab${active ? ' active' : ''}${visible.includes(id) ? ' visible' : ''}${tab.restored ? ' restored' : ''}`, data: { tab: id }, title },
-        h(
-          'button',
-          { className: 'tab-open', role: 'tab', 'aria-selected': String(active) },
-          statusMark(session),
-          h('span', { className: 'title' }, title),
-          accountTag(tab.accountId),
-          contextMeter(session),
-        ),
-        h('button', { className: 'tab-close', 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
+  const visible = new Set(visibleTabs(layout));
+  const active = activeTab(layout);
+  const open = layout.tabs.map((id) => tabs.get(id)).filter((tab) => tab !== undefined);
+  drawParts(strip, open.map((tab) => part(tab.id, tabElement(tab, tab.id === active, visible.has(tab.id)))));
+
+  const waiting = open.filter((tab) => tab.restored).length;
+  const bar: Part[] = [
+    { key: 'tabs', sign: '', build: () => strip },
+    part('new', h('button', { className: 'bar-button', 'aria-label': t('tab.new'), title: t('tab.new'), onClick: () => void newSession() }, '+')),
+  ];
+  const approvals = waitingApprovals().length;
+  if (approvals) {
+    const label = t('inbox.button', { count: approvals });
+    bar.push(
+      part(
+        'inbox',
+        h('button', { className: 'bar-button inbox-button', title: `${t('inbox.title')} (Ctrl+Shift+A)`, onClick: toggleInbox }, h('span', { className: 'inbox-dot' }), label),
       ),
     );
   }
-  const scroll = tabbar.querySelector('.tabs')?.scrollLeft ?? 0;
-  const waiting = [...tabs.values()].filter((tab) => tab.restored).length;
-  tabbar.replaceChildren(
-    strip,
-    h('button', { className: 'bar-button', 'aria-label': t('tab.new'), title: t('tab.new'), onClick: () => void newSession() }, '+'),
-    ...(waiting > 1 ? [h('button', { className: 'bar-button resume-all', disabled: store.app.indexing, onClick: () => void resumeAll() }, t('tab.resumeAll', { count: waiting }))] : []),
-    h('span', { className: 'drag' }),
-    ...(layout.tabs.length > 1 ? [h('button', { className: 'bar-button tile-icon', 'aria-label': t('tab.showAll'), title: t('tab.showAll'), onClick: showAll })] : []),
-  );
-  strip.scrollLeft = scroll;
+  if (waiting > 1) {
+    const label = t('tab.resumeAll', { count: waiting });
+    bar.push(part('resume', h('button', { className: 'bar-button resume-all', disabled: store.app.indexing, onClick: () => void resumeAll() }, label)));
+  }
+  bar.push(part('drag', h('span', { className: 'drag' })));
+  if (layout.tabs.length > 1) {
+    const label = t('tab.showAll');
+    bar.push(part('tile', h('button', { className: 'bar-button tile-icon', 'aria-label': label, title: label, onClick: showAll })));
+  }
+  drawParts(tabbar, bar);
 }
 
 const tabAt = (event: Event) => (event.target as HTMLElement).closest<HTMLElement>('.tab')?.dataset.tab;
@@ -151,6 +169,8 @@ function welcome(): HTMLElement {
       {},
       shortcut('Ctrl T', t('welcome.newSession')),
       shortcut('Ctrl K', t('welcome.quickSwitch')),
+      shortcut('Ctrl Shift Space', t('welcome.tower')),
+      shortcut('Ctrl F', t('welcome.find')),
       shortcut('Ctrl Tab', t('welcome.nextTab')),
       shortcut('Ctrl \\', t('welcome.split')),
       shortcut('Ctrl Shift \\', t('welcome.showAll')),
@@ -173,6 +193,22 @@ function notice(tabId: string): HTMLElement {
     h('span', {}, t(tab.kind === 'login' ? 'tab.signInEnded' : 'tab.ended')),
     h('button', { onClick: () => void resumeTab(tab) }, t(tab.kind === 'login' ? 'account.signIn' : 'tab.resume')),
     close,
+  );
+}
+
+/** When the account of a session has run out, the pane offers the account with the most room. */
+function limitStrip(tab: UiTab): HTMLElement | null {
+  const key = tab.sessionKey;
+  const account = findAccount(tab.accountId);
+  const now = Date.now();
+  if (tab.kind !== 'session' || tab.restored || !key || !account || !isLimitReached(account.limits, now)) return null;
+  const other = suggestAccount(store.app.accounts, account.id, now);
+  if (!other) return null;
+  return h(
+    'div',
+    { className: 'ended handoff' },
+    h('span', {}, t('handoff.limit', { account: account.name })),
+    h('button', { onClick: () => void handoffSession(key, other.id) }, t('handoff.menu', { account: other.name })),
   );
 }
 
@@ -215,17 +251,17 @@ function drawHead(id: string, head: HTMLElement): void {
   const tab = store.tabs.get(id)!;
   const session = findSession(tab.sessionKey);
   const zoomLabel = t(store.layout.zoomed === id ? 'pane.unzoom' : 'pane.zoom');
-  const content = h(
-    'div',
-    {},
-    statusMark(session),
-    h('span', { className: 'title', title: session?.cwd ? `${tabTitle(tab)}\n${session.cwd}` : tabTitle(tab) }, tabTitle(tab)),
-    accountTag(tab.accountId),
-    contextMeter(session),
-    h('button', { className: 'zoom-icon', data: { action: 'zoom' }, 'aria-label': zoomLabel, title: zoomLabel }),
-    h('button', { data: { action: 'close' }, 'aria-label': t('tab.close'), title: t('tab.close') }, '×'),
-  );
-  if (content.innerHTML !== head.innerHTML) head.replaceChildren(...content.childNodes);
+  const title = tabTitle(tab);
+  const account = accountTag(tab.accountId);
+  const context = contextMeter(session);
+  drawParts(head, [
+    part('mark', statusMark(session)),
+    part('title', h('span', { className: 'title', title: session?.cwd ? `${title}\n${session.cwd}` : title }, title)),
+    ...(account ? [part('account', account)] : []),
+    ...(context ? [part('context', context)] : []),
+    part('zoom', h('button', { className: 'zoom-icon', data: { action: 'zoom' }, 'aria-label': zoomLabel, title: zoomLabel })),
+    part('close', h('button', { data: { action: 'close' }, 'aria-label': t('tab.close'), title: t('tab.close') }, '×')),
+  ]);
 }
 
 function drawPanes(): void {
@@ -259,8 +295,8 @@ function drawPanes(): void {
     drawHead(id, head);
     const view = views.get(id);
     if (view && view.element.parentElement !== body) view.attach(body);
-    const message = tab.exited ? notice(id) : null;
-    if ((message?.outerHTML ?? '') !== pane.notice.innerHTML) pane.notice.replaceChildren(...(message ? [message] : []));
+    const messages = [limitStrip(tab), tab.exited ? notice(id) : null].filter((message) => message !== null);
+    if (messages.map((message) => message.outerHTML).join('') !== pane.notice.innerHTML) pane.notice.replaceChildren(...messages);
     pane.notice.classList.toggle('full', tab.restored);
   }
   placeholder.hidden = arrangement.panes.size > 0;

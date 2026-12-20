@@ -1,4 +1,4 @@
-import { closeTab, deleteSession, focusTerminal, newSession, openSession, renameSession, resumeTab, showTab } from './actions';
+import { closeTab, deleteSession, focusTerminal, handoffSession, newSession, openSession, renameSession, resumeTab, showTab } from './actions';
 import { hidePane, paneTabs, toggleZoom, visibleTabs } from './layout';
 import type { MenuItem } from './menu';
 import type { SessionView } from '../shared/types';
@@ -11,6 +11,14 @@ const common = ({ key, pinned, archived }: SessionView): MenuItem[] => [
   { label: t('session.openFolder'), run: () => void window.lora.openFolder(key) },
 ];
 
+/** "Continue in …" for every other account that is signed in, with a separator after them. */
+function handoffs(session: SessionView): (MenuItem | null)[] {
+  const items = store.app.accounts
+    .filter((account) => account.id !== session.accountId && account.signedIn)
+    .map((account) => ({ label: t('handoff.menu', { account: account.name }), run: () => void handoffSession(session.key, account.id) }));
+  return items.length ? [...items, null] : [];
+}
+
 /** The menu of a session in the list. */
 export function sessionMenu(session: SessionView): (MenuItem | null)[] {
   const { key } = session;
@@ -20,6 +28,7 @@ export function sessionMenu(session: SessionView): (MenuItem | null)[] {
     null,
     ...common(session),
     null,
+    ...handoffs(session),
     { label: t('session.delete'), danger: true, disabled: session.live, run: () => void deleteSession(key) },
   ];
 }
@@ -48,7 +57,7 @@ export function tabMenu(tabId: string): (MenuItem | null)[] {
     { label: t('pane.newRight'), disabled: !panes.includes(tabId), run: beside('right') },
     { label: t('pane.newBelow'), disabled: !panes.includes(tabId), run: beside('bottom') },
     null,
-    ...(session ? [...common(session), null] : []),
+    ...(session ? [...common(session), null, ...handoffs(session)] : []),
     { label: t('tab.close'), run: () => void closeTab(tabId) },
   ];
 }

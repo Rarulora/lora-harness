@@ -1,4 +1,4 @@
-import { readLayout } from './layout';
+import { readLayout, removeTab } from './layout';
 import { type UiTab, preferences, store } from './store';
 
 type SavedTab = Pick<UiTab, 'id' | 'accountId' | 'sessionKey'>;
@@ -9,11 +9,14 @@ let saved = '';
 /** Remembers the open sessions and their arrangement. Sign-in tabs are not worth coming back to. */
 export function saveTabs(): void {
   const tabs: SavedTab[] = [];
+  let { layout } = store;
   for (const id of store.layout.tabs) {
     const tab = store.tabs.get(id);
     if (tab?.sessionKey) tabs.push({ id, accountId: tab.accountId, sessionKey: tab.sessionKey });
+    // A pane without a saved tab would make the whole arrangement unreadable.
+    else layout = removeTab(layout, id);
   }
-  const value = { tabs, layout: store.layout };
+  const value = { tabs, layout };
   const text = JSON.stringify(value);
   if (text === saved) return;
   saved = text;

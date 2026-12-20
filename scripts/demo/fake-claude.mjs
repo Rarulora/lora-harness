@@ -56,7 +56,7 @@ if (scene?.status === 'running') {
 }
 if (scene?.status === 'waiting') {
   setStatus('waiting');
-  await hook('PermissionRequest', { tool_name: 'Bash' });
+  await hook('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'npm install csv-stringify', description: 'Install the CSV writer' } });
 }
 
 let line = '';
@@ -75,7 +75,7 @@ process.stdin.on('data', async (data) => {
   await hook('UserPromptSubmit', { prompt: command });
   if (command === 'approve') {
     setStatus('waiting');
-    await hook('PermissionRequest', { tool_name: 'Bash' });
+    await hook('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'npm run deploy' } });
     return;
   }
   await wait(command === 'slow' ? 2500 : 300);

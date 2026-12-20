@@ -17,13 +17,23 @@ A desktop terminal for running Claude Code on Windows: the real Claude Code on t
 - Has a switch for [Code Mode](https://code.claude.com/docs/en/code-mode), an experimental feature of Claude Code. While it is on, the list shows only Code Mode sessions and new sessions start in Code Mode.
 - Marks sessions and notifies you when they finish or need approval.
 - Starts sessions with Remote Control. You can turn this off in Settings, for example if Claude Code says that it does not work together with Code Mode.
+- Asks for approvals in one place: a button in the tab bar lists every session that waits for you, with the command, and lets you allow or deny it.
+- A control tower shows all sessions as live cards, a mini mode keeps a small panel on top, and a day strip shows when each session worked or waited over the last 7 days.
+- Continues a conversation in another account with one click when an account reaches its limit.
+- Finds text in the terminal, and finds sessions, commands, folders and words in conversations from one palette.
+- Four themes: Night, Light, High contrast and Warm.
 - Tells you about new versions, updates itself with one click and then shows what is new.
 - English and Turkish.
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+T | New session |
-| Ctrl+K | Quick switch |
+| Ctrl+K | Sessions, commands and search |
+| Ctrl+F | Find in the terminal |
+| Ctrl+Shift+A | Approvals |
+| Ctrl+Shift+Space | Control tower |
+| Ctrl+Shift+U | Mini mode |
+| Ctrl+Shift+D | Day strip |
 | Ctrl+Tab | Next tab |
 | Ctrl+\\ | Split, or fill the window |
 | Ctrl+Shift+\\ | Show all tabs |

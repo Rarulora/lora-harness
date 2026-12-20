@@ -14,30 +14,46 @@ export interface SearchResponse {
   hits: SearchHit[];
 }
 
-/** Searches inside conversations on a worker thread. */
+/** Searches inside conversations on a worker thread. A crash there ends one search, not the search box. */
 export class SessionSearch {
-  private readonly worker: Worker;
+  private worker: Worker | null;
+  private files: SearchFile[] = [];
+  private stopped = false;
   private readonly waiting = new Map<number, (hits: SearchHit[]) => void>();
   private nextId = 1;
 
-  constructor(workerPath: string, directory: string) {
-    this.worker = new Worker(workerPath, { workerData: { directory } });
-    this.worker.on('message', ({ id, hits }: SearchResponse) => {
+  constructor(
+    private readonly workerPath: string,
+    private readonly directory: string,
+  ) {
+    this.worker = this.start();
+  }
+
+  private start(): Worker {
+    const worker = new Worker(this.workerPath, { workerData: { directory: this.directory } });
+    worker.on('message', ({ id, hits }: SearchResponse) => {
       this.waiting.get(id)?.(hits);
       this.waiting.delete(id);
     });
-    this.worker.on('error', () => {
+    // Without a listener the error would end the app. The exit event follows it.
+    worker.on('error', () => undefined);
+    worker.on('exit', () => {
+      this.worker = null;
       for (const resolve of this.waiting.values()) resolve([]);
       this.waiting.clear();
     });
-    this.worker.unref();
+    worker.unref();
+    return worker;
   }
 
   setFiles(files: SearchFile[]): void {
+    this.files = files;
     this.post({ type: 'files', files });
   }
 
+  /** Only the last query gets its hits. One that is still running when the next arrives ends without any. */
   query(query: string): Promise<SearchHit[]> {
+    if (this.stopped) return Promise.resolve([]);
     return new Promise((resolve) => {
       const id = this.nextId++;
       this.waiting.set(id, resolve);
@@ -46,10 +62,16 @@ export class SessionSearch {
   }
 
   stop(): void {
-    void this.worker.terminate();
+    this.stopped = true;
+    void this.worker?.terminate();
   }
 
   private post(request: SearchRequest): void {
+    if (this.stopped) return;
+    if (!this.worker) {
+      this.worker = this.start();
+      if (request.type !== 'files') this.worker.postMessage({ type: 'files', files: this.files } satisfies SearchRequest);
+    }
     this.worker.postMessage(request);
   }
 }

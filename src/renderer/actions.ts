@@ -55,13 +55,20 @@ async function launch(
   const view = views.get(tabId);
   if (!view) return;
   const result = await window.lora.openTab({ ...request, tabId, ...measure(view, tabId) });
+  const closed = !store.tabs.has(tabId);
   if (!result.ok) {
     dropTab(tabId);
-    store.layout = !reuse && store.layout === placed ? before : removeTab(store.layout, tabId);
+    if (reuse && !closed) {
+      // The session is still there, so its tab comes back to where it was.
+      store.tabs.set(reuse.id, reuse);
+      store.layout = replaceTab(store.layout, tabId, reuse.id);
+    } else store.layout = !reuse && store.layout === placed ? before : removeTab(store.layout, tabId);
     toast(t(`error.${result.error}`));
     render();
     return;
   }
+  // Closed while Claude Code was starting. Without this it would keep running where nobody sees it.
+  if (closed) return window.lora.closeTab(tabId);
   if (result.sessionId) tab.sessionKey = `${accountId}:${result.sessionId}`;
   focusTerminal();
 }
@@ -156,7 +163,33 @@ export async function closeTab(tabId: string): Promise<void> {
   store.layout = removeTab(store.layout, tabId);
   dropTab(tabId);
   focusTerminal();
-  if (!tab.exited) await window.lora.closeTab(tabId);
+  await window.lora.closeTab(tabId);
+}
+
+/**
+ * Continues a session in another account, for example when this one has reached its limit. The conversation is
+ * copied and the copy resumed in the same tab. The original stays in its own account.
+ */
+export async function handoffSession(key: string, accountId: string): Promise<void> {
+  const session = findSession(key);
+  const target = findAccount(accountId);
+  if (!session || !target) return;
+  const tab = [...store.tabs.values()].find((candidate) => candidate.sessionKey === key);
+  if (session.live && (!tab || tab.exited)) return toast(t('error.session-live'));
+  if (tab && !tab.exited && session.status === 'running') {
+    const sure = await confirmDialog(t('handoff.confirmTitle'), t('handoff.confirmBody', { title: tabTitle(tab), account: target.name }), t('handoff.confirm'), false);
+    if (!sure) return;
+  }
+  if (tab && !tab.exited) {
+    tab.exited = true;
+    render();
+    await window.lora.closeTab(tab.id);
+  }
+  const result = await window.lora.handoff(key, accountId);
+  if (!result.ok) return toast(t(`error.${result.error}`));
+  const from = findAccount(session.accountId)?.name ?? '';
+  await launch({ accountId, kind: 'session', sessionId: result.sessionId }, tab && store.tabs.has(tab.id) ? { reuse: tab } : {});
+  toast(t('handoff.done', { account: target.name, from }));
 }
 
 export async function renameSession(key: string): Promise<void> {

@@ -32,20 +32,45 @@ export function searchableText(raw: string): string | null {
   return clean || null;
 }
 
-/** The part of the newest message that contains every word of the query, or null. */
-export function findSnippet(messages: string, query: string): string | null {
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return null;
-  const folded = fold(messages);
-  if (!words.every((word) => folded.includes(word))) return null;
+/** A piece of a text, and whether its line goes on before and after it. */
+export interface Match {
+  start: number;
+  end: number;
+  before: boolean;
+  after: boolean;
+}
 
-  const lines = messages.split('\n');
-  for (let index = lines.length - 1; index >= 0; index--) {
-    const line = fold(lines[index]!);
-    if (!words.every((word) => line.includes(word))) continue;
-    const start = Math.max(0, line.indexOf(words[0]!) - SNIPPET_BEFORE);
-    const end = start + SNIPPET_LENGTH;
-    return `${start > 0 ? '…' : ''}${lines[index]!.slice(start, end).trim()}${end < line.length ? '…' : ''}`;
+/**
+ * Finds the newest line that contains every word. `folded` is the output of fold(), which never changes the
+ * length of a text, so the positions are the same in the original.
+ */
+export function locate(folded: string, words: string[]): Match | null {
+  const [first] = words;
+  if (!first || !words.every((word) => folded.includes(word))) return null;
+  for (let from = folded.length; from >= 0; ) {
+    const at = folded.lastIndexOf(first, from);
+    if (at < 0) return null;
+    const lineStart = folded.lastIndexOf('\n', at) + 1;
+    const next = folded.indexOf('\n', at);
+    const lineEnd = next < 0 ? folded.length : next;
+    const line = folded.slice(lineStart, lineEnd);
+    if (words.every((word) => line.includes(word))) {
+      const start = lineStart + Math.max(0, line.indexOf(first) - SNIPPET_BEFORE);
+      const end = Math.min(lineEnd, start + SNIPPET_LENGTH);
+      return { start, end, before: start > lineStart, after: end < lineEnd };
+    }
+    from = lineStart - 2;
   }
   return null;
+}
+
+export const queryWords = (query: string): string[] => fold(query).split(/\s+/).filter(Boolean);
+
+export const snippetAt = (messages: string, { start, end, before, after }: Match): string =>
+  `${before ? '…' : ''}${messages.slice(start, end).trim()}${after ? '…' : ''}`;
+
+/** The part of the newest message that contains every word of the query, or null. */
+export function findSnippet(messages: string, query: string): string | null {
+  const match = locate(fold(messages), queryWords(query));
+  return match && snippetAt(messages, match);
 }

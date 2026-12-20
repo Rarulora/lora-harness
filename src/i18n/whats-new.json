@@ -1,5 +1,31 @@
 [
   {
+    "version": "0.3.0",
+    "date": "2026-12-21",
+    "en": [
+      "Themes: Night, Light, High contrast and Warm. Point at one in Settings to preview it; the terminal and the window frame change with it.",
+      "Find in the terminal with Ctrl+F. Enter goes to the next match, Shift+Enter to the previous one.",
+      "Ctrl+K now finds sessions, commands, folders to start a new session in, and words inside conversations. Type > first to see only commands.",
+      "When a session asks for approval, a button in the tab bar shows how many are waiting (Ctrl+Shift+A). Read the command and allow or deny it from there.",
+      "Control tower (Ctrl+Shift+Space) shows every session as a live card, the ones waiting for you first.",
+      "When an account reaches its limit, continue the same conversation in another account with one click. You find it in the right-click menu and in Ctrl+K too.",
+      "Mini mode (Ctrl+Shift+U) turns the window into a small panel that stays on top, with your sessions, approvals and limits.",
+      "Day strip (Ctrl+Shift+D) shows for the last 7 days when each session worked, waited for you or sat idle.",
+      "Faster: switching tabs, searching and starting up take much less time, and the app uses far less CPU while sessions run."
+    ],
+    "tr": [
+      "Temalar: Gece, Açık, Yüksek karşıtlık ve Sıcak. Ayarlarda üzerine gelince önizlenir; terminal ve pencere çerçevesi de birlikte değişir.",
+      "Ctrl+F ile terminalde ara. Enter sonraki eşleşmeye, Shift+Enter öncekine gider.",
+      "Ctrl+K artık oturumları, komutları, yeni oturum açılacak klasörleri ve konuşmaların içindeki sözcükleri buluyor. Başa > yazınca yalnızca komutlar görünür.",
+      "Bir oturum onay istediğinde sekme çubuğundaki düğme kaç onay beklediğini gösterir (Ctrl+Shift+A). Komutu oradan okuyup onaylayabilir ya da reddedebilirsin.",
+      "Kontrol kulesi (Ctrl+Shift+Space) bütün oturumları canlı kartlar olarak gösterir, seni bekleyenler önde.",
+      "Bir hesap limite takılınca aynı konuşmayı tek tıkla başka bir hesapta sürdür. Sağ tık menüsünde ve Ctrl+K’da da var.",
+      "Mini mod (Ctrl+Shift+U) pencereyi her zaman üstte duran küçük bir panele çevirir; oturumlar, onaylar ve limitler görünür.",
+      "Gün şeridi (Ctrl+Shift+D) son 7 günde her oturumun ne zaman çalıştığını, seni beklediğini ya da boşta kaldığını gösterir.",
+      "Daha hızlı: sekme geçişi, arama ve açılış çok daha kısa sürüyor, oturumlar çalışırken işlemci kullanımı çok daha düşük."
+    ]
+  },
+  {
     "version": "0.2.1",
     "date": "2026-12-20",
     "en": [

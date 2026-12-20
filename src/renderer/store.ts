@@ -20,7 +20,7 @@ export const store = {
   app: {
     accounts: [],
     sessions: [],
-    settings: { language: 'en', remoteControl: true, codeMode: false, notifications: true, fontSize: 14, updateChecks: true, claudePath: '' },
+    settings: { language: 'en', remoteControl: true, codeMode: false, notifications: true, fontSize: 14, updateChecks: true, claudePath: '', theme: 'night' },
     claudeFound: true,
     indexing: true,
     version: '',
@@ -35,8 +35,18 @@ export const store = {
 export const t = (key: MessageKey, values?: MessageValues): string => translate(store.app.settings.language, key, values);
 
 export const findAccount = (id: string): AccountView | undefined => store.app.accounts.find((account) => account.id === id);
-export const findSession = (key: string | null): SessionView | undefined =>
-  key === null ? undefined : store.app.sessions.find((session) => session.key === key);
+let indexed: SessionView[] = [];
+let sessionsByKey = new Map<string, SessionView>();
+
+export function findSession(key: string | null): SessionView | undefined {
+  if (key === null) return undefined;
+  // Every update brings a new array.
+  if (indexed !== store.app.sessions) {
+    indexed = store.app.sessions;
+    sessionsByKey = new Map(indexed.map((session) => [session.key, session]));
+  }
+  return sessionsByKey.get(key);
+}
 
 /** Code Mode sessions and ordinary ones are never listed together. */
 export const inMode = (session: SessionView): boolean => session.codeMode === store.app.settings.codeMode;

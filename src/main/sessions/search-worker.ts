@@ -3,9 +3,10 @@ import { appendFile, mkdir, open, readFile, rm, writeFile } from 'node:fs/promis
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parentPort, workerData } from 'node:worker_threads';
+import { fold } from '../../shared/text';
 import type { SearchHit } from '../../shared/types';
-import { isRecord, readJson } from '../util/fs';
-import { findSnippet, searchableText } from './search-text';
+import { eachLimited, isRecord, readJson } from '../util/fs';
+import { locate, queryWords, searchableText, snippetAt } from './search-text';
 import type { SearchFile, SearchRequest, SearchResponse } from './search';
 
 /**
@@ -15,13 +16,41 @@ import type { SearchFile, SearchRequest, SearchResponse } from './search';
 const { directory } = workerData as { directory: string };
 const statePath = join(directory, 'state.json');
 const MAX_HITS = 200;
+/** Characters. Conversations beyond this are read from the disk for every search. */
+const MAX_CACHED = 48 * 1024 * 1024;
+const FORGET_AFTER_MS = 3 * 60_000;
+const BATCH = 24;
 
 let offsets: Record<string, number> = {};
 let files: SearchFile[] = [];
 let updating: Promise<void> | null = null;
 let again = false;
+/** The search asked for last. Earlier ones stop, because nobody waits for them any more. */
+let newest = 0;
+/** Folded conversations, kept while somebody searches so that a new letter does not read every file again. */
+const cache = new Map<string, string>();
+let cachedLength = 0;
+let forgetTimer: NodeJS.Timeout | null = null;
 
 const textPath = (key: string) => join(directory, `${key.replace(':', '_')}.txt`);
+
+function uncache(key: string): void {
+  cachedLength -= cache.get(key)?.length ?? 0;
+  cache.delete(key);
+}
+
+async function foldedText(key: string): Promise<string> {
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const size = offsets[key];
+  const folded = fold(await readFile(textPath(key), 'utf8').catch(() => ''));
+  // It may have grown during the read.
+  if (size === offsets[key] && !cache.has(key) && cachedLength + folded.length <= MAX_CACHED) {
+    cache.set(key, folded);
+    cachedLength += folded.length;
+  }
+  return folded;
+}
 
 /** False while Claude Code is in the middle of writing the last line. */
 async function endsWithNewline(path: string, size: number): Promise<boolean> {
@@ -60,6 +89,7 @@ async function updateFile({ key, path, size, modifiedAt }: SearchFile): Promise<
   }
   await flush();
   offsets[key] = size;
+  uncache(key);
   return true;
 }
 
@@ -77,6 +107,7 @@ async function update(): Promise<void> {
   for (const key of Object.keys(offsets)) {
     if (known.has(key)) continue;
     delete offsets[key];
+    uncache(key);
     await rm(textPath(key), { force: true });
     dirty++;
   }
@@ -99,15 +130,30 @@ function scheduleUpdate(): void {
     });
 }
 
-async function search(query: string): Promise<SearchHit[]> {
+async function search(id: number, query: string): Promise<SearchHit[]> {
+  newest = id;
+  if (forgetTimer) clearTimeout(forgetTimer);
+  forgetTimer = setTimeout(() => {
+    cache.clear();
+    cachedLength = 0;
+  }, FORGET_AFTER_MS);
+
+  const words = queryWords(query);
   const hits: SearchHit[] = [];
-  for (const { key } of [...files].sort((a, b) => b.modifiedAt - a.modifiedAt)) {
-    const messages = await readFile(textPath(key), 'utf8').catch(() => '');
-    const snippet = messages && findSnippet(messages, query);
-    if (snippet) hits.push({ key, snippet });
-    if (hits.length >= MAX_HITS) break;
+  const newestFirst = [...files].sort((a, b) => b.modifiedAt - a.modifiedAt);
+  for (let start = 0; start < newestFirst.length && hits.length < MAX_HITS; start += BATCH) {
+    if (id !== newest) return [];
+    const batch = newestFirst.slice(start, start + BATCH);
+    const snippets = new Map<string, string>();
+    await eachLimited(batch, BATCH, async ({ key }) => {
+      const match = locate(await foldedText(key), words);
+      if (!match) return;
+      const snippet = snippetAt(await readFile(textPath(key), 'utf8').catch(() => ''), match);
+      if (snippet) snippets.set(key, snippet);
+    });
+    for (const { key } of batch) if (snippets.has(key)) hits.push({ key, snippet: snippets.get(key)! });
   }
-  return hits;
+  return hits.slice(0, MAX_HITS);
 }
 
 const ready = mkdir(dirname(statePath), { recursive: true })
@@ -123,7 +169,7 @@ parentPort!.on('message', (request: SearchRequest) => {
       scheduleUpdate();
       return;
     }
-    const response: SearchResponse = { id: request.id, hits: await search(request.query) };
+    const response: SearchResponse = { id: request.id, hits: await search(request.id, request.query) };
     parentPort!.postMessage(response);
   });
 });

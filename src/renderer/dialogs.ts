@@ -8,7 +8,10 @@ import { accountLabel } from './account-label';
 import { h } from './dom';
 import { limitBars } from './limit-bars';
 import { findAccount, preferences, sessionTitle, store, t } from './store';
+import { chooseTheme, previewTheme, themeNames } from './theme';
+import { terminalThemes } from './terminal-themes';
 import { toast } from './toast';
+import { THEMES } from '../shared/themes';
 
 /** Shows a modal dialog. `close` resolves the promise; Escape resolves it with null. */
 function modal<T>(title: string, build: (close: (value: T | null) => void) => Node[], className = ''): Promise<T | null> {
@@ -304,6 +307,28 @@ export async function settingsDialog(): Promise<void> {
       },
       ...languages.map(({ id, name }) => h('option', { value: id, selected: id === settings.language }, name)),
     );
+    const swatches = THEMES.map((id) => {
+      const colors = terminalThemes[id];
+      return h(
+        'button',
+        {
+          type: 'button',
+          className: 'theme-swatch',
+          'aria-pressed': String(id === store.app.settings.theme),
+          style: `--swatch-bg:${colors.background};--swatch-text:${colors.foreground};--swatch-accent:${colors.cursor};--swatch-warn:${colors.yellow}`,
+          onPointerenter: () => previewTheme(id),
+          onPointerleave: () => previewTheme(null),
+          onFocus: () => previewTheme(id),
+          onBlur: () => previewTheme(null),
+          onClick: () => {
+            chooseTheme(id);
+            for (const [index, swatch] of swatches.entries()) swatch.setAttribute('aria-pressed', String(THEMES[index] === id));
+          },
+        },
+        h('span', { className: 'swatch-preview' }, h('span', { className: 'swatch-line' }), h('span', { className: 'swatch-line short' })),
+        h('span', {}, t(themeNames[id])),
+      );
+    });
     const fontSize = h('input', {
       type: 'number',
       min: '9',
@@ -335,6 +360,7 @@ export async function settingsDialog(): Promise<void> {
     };
     return [
       h('label', { className: 'field' }, h('span', {}, t('settings.language')), language),
+      h('div', { className: 'field' }, h('span', {}, t('theme.label')), h('div', { className: 'theme-swatches' }, ...swatches), h('small', {}, t('theme.hint'))),
       toggle('remoteControl', t('settings.remoteControl'), t('settings.remoteControlHint')),
       toggle('codeMode', t('settings.codeMode'), t('settings.codeModeHint')),
       toggle('notifications', t('settings.notifications'), t('settings.notificationsHint')),

@@ -44,6 +44,26 @@ export interface ContextUsage {
 
 export type SessionStatus = 'running' | 'waiting' | 'done';
 
+/** What a session waiting for approval wants to do, as its PermissionRequest hook said. */
+export interface Approval {
+  tool: string;
+  /** The command, file or address it is about, cut to a few hundred characters. */
+  detail: string;
+  at: number;
+}
+
+export type ThemeId = 'night' | 'light' | 'contrast' | 'warm';
+
+/** One stretch of time in which a session did the same thing. "done" means open and idle. */
+export interface TimelineSpan {
+  key: string;
+  status: SessionStatus;
+  from: number;
+  to: number;
+}
+
+export type HandoffResult = { ok: true; sessionId: string } | { ok: false; error: 'session-missing' | 'account-missing' | 'session-live' | 'copy-failed' };
+
 export interface SessionView {
   /** accountId + ':' + session id */
   key: string;
@@ -63,6 +83,8 @@ export interface SessionView {
   pinned: boolean;
   archived: boolean;
   unread: boolean;
+  /** Set while the session waits for the user to approve a tool. */
+  approval: Approval | null;
   /** A session is always resumed in the mode it was started in. */
   codeMode: boolean;
 }
@@ -78,6 +100,7 @@ export interface Settings {
   updateChecks: boolean;
   /** Empty means "find it automatically". */
   claudePath: string;
+  theme: ThemeId;
 }
 
 export interface UpdateView {

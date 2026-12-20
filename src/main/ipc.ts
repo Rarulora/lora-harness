@@ -2,6 +2,8 @@ import { type BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { translate } from '../i18n';
 import type { OpenTabRequest, Settings } from '../shared/types';
 import type { Harness } from './harness';
+import { frameColors, isTheme } from '../shared/themes';
+import { setMiniMode } from './window';
 
 /** Connects each method of LoraApi to the harness. */
 export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | null, installUpdate: () => Promise<void>): void {
@@ -19,7 +21,15 @@ export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | n
   const t = (key: Parameters<typeof translate>[1]) => translate(harness.getSettings().language, key);
 
   add('get-state', () => harness.getState());
-  add('update-settings', (patch: Partial<Settings>) => harness.updateSettings(patch));
+  add('update-settings', async (patch: Partial<Settings>) => {
+    await harness.updateSettings(patch);
+    const window = getWindow();
+    if (window && isTheme(patch.theme)) {
+      const { background, symbols } = frameColors[patch.theme];
+      window.setBackgroundColor(background);
+      window.setTitleBarOverlay({ color: background, symbolColor: symbols });
+    }
+  });
 
   add('add-account', (name: string) => harness.addAccount(name));
   add('add-existing-account', async () => {
@@ -49,6 +59,13 @@ export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | n
   on('write', (_event, tabId: string, data: string) => harness.write(tabId, data));
   on('resize', (_event, tabId: string, cols: number, rows: number) => harness.resize(tabId, cols, rows));
   on('visible-tabs', (_event, tabIds: string[]) => harness.setVisibleTabs(tabIds));
+  on('answer-approval', (_event, tabId: string, allow: boolean) => harness.answerApproval(tabId, allow === true));
+  add('handoff', (key: string, accountId: string) => harness.handoff(key, accountId));
+  add('get-timeline', () => harness.getTimeline());
+  add('set-mini', (on: boolean) => {
+    const window = getWindow();
+    if (window) setMiniMode(window, on === true);
+  });
 
   add('check-for-updates', () => harness.updates.check(true));
   add('install-update', installUpdate);

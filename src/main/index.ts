@@ -84,7 +84,7 @@ async function main(): Promise<void> {
   registerIpc(harness, () => window, installUpdate);
   await harness.start();
 
-  window = createWindow(join(app.getPath('userData'), 'window.json'));
+  window = createWindow(join(app.getPath('userData'), 'window.json'), harness.getSettings().theme);
   window.on('focus', () => {
     window?.flashFrame(false);
     harness.markSeen();

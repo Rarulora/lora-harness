@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { release } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { isTheme } from '../shared/themes';
 import type {
   Account,
+  Approval,
+  HandoffResult,
   AppState,
   ContextUsage,
   OpenTabRequest,
@@ -12,6 +16,7 @@ import type {
   SessionStatus,
   SessionView,
   Settings,
+  TimelineSpan,
 } from '../shared/types';
 import { updatedFrom } from '../shared/whats-new';
 import { ClaudeConfigReader, configFilePath } from './accounts/config-file';
@@ -38,6 +43,22 @@ const LIVE_POLL_MS = 1_500;
 const PUBLISH_DELAY_MS = 120;
 /** A request that is answered automatically is over before this, so it never reaches the user. */
 const ATTENTION_DELAY_MS = 900;
+/** A working session writes all the time. Its new text can wait this long to become searchable. */
+const SEARCH_UPDATE_MS = 3_000;
+const TIMELINE_DAYS = 7;
+const TIMELINE_SAVE_MS = 30_000;
+/** Shorter stretches are noise, such as a tool that was approved automatically. */
+const TIMELINE_MIN_MS = 1_000;
+const APPROVAL_DETAIL = 400;
+
+/** The part of a tool call that tells the user what it is about to do. */
+function approvalOf(event: Record<string, unknown>, at: number): Approval {
+  const input = event.tool_input && typeof event.tool_input === 'object' ? (event.tool_input as Record<string, unknown>) : {};
+  const known = ['command', 'file_path', 'notebook_path', 'url', 'pattern', 'path', 'description'].map((name) => input[name]);
+  const first = known.find((value): value is string => typeof value === 'string' && value.trim() !== '');
+  const detail = first ?? (Object.keys(input).length ? JSON.stringify(input) : '');
+  return { tool: typeof event.tool_name === 'string' ? event.tool_name : '', detail: detail.slice(0, APPROVAL_DETAIL), at };
+}
 
 export const defaultSettings: Settings = {
   language: 'en',
@@ -47,6 +68,7 @@ export const defaultSettings: Settings = {
   fontSize: 14,
   updateChecks: true,
   claudePath: '',
+  theme: 'night',
 };
 
 export interface HarnessPaths {
@@ -59,7 +81,8 @@ export interface HarnessPaths {
 /** What the harness needs from the window around it. */
 export interface HarnessUi {
   version: string;
-  publish(state: AppState): void;
+  /** An AppState as JSON. */
+  publish(state: string): void;
   tabData(tabId: string, data: string): void;
   tabExit(tabId: string, exitCode: number): void;
   isFocused(): boolean;
@@ -97,14 +120,25 @@ export class Harness {
   private live = new Map<string, Map<string, LiveSession>>();
   private liveFingerprint = '';
   private liveTimer: NodeJS.Timeout | null = null;
+  private polling: Promise<void> | null = null;
   private publishTimer: NodeJS.Timeout | null = null;
+  private published = '';
   private claude: string | null = null;
   private logins = new Map<string, { signedIn: boolean; email: string | null }>();
   private visibleTabs = new Set<string>();
   private readonly unread = new Set<string>();
+  /** The session of each tab that is still open after its process ended. */
+  private readonly endedTabs = new Map<string, string>();
   private readonly lastStatus = new Map<string, SessionStatus>();
   private readonly attentionTimers = new Map<string, NodeJS.Timeout>();
+  /** By session id: the tool each waiting session wants to use. */
+  private readonly approvals = new Map<string, Approval>();
+  private readonly timeline: JsonStore<{ spans: TimelineSpan[] }>;
+  /** By session key: what each open session is doing now and since when. */
+  private readonly openSpans = new Map<string, { status: SessionStatus; from: number }>();
+  private timelineTimer: NodeJS.Timeout | null = null;
   private searchFingerprint = '';
+  private searchTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly paths: HarnessPaths,
@@ -120,6 +154,7 @@ export class Harness {
     if (!this.updatedFrom) this.markNewsSeen();
     this.updates = new Updates(updateFeed, () => this.settings.get().updateChecks, () => this.changed());
     this.meta = new SessionMetaStore(file('sessions.json'));
+    this.timeline = new JsonStore(file('timeline.json'), { spans: [] });
     this.index = new SessionIndex(file('session-index.json'), () => this.accounts.list(), () => this.changed());
     this.search = new SessionSearch(paths.searchWorker, file('search'));
     this.limits = new LimitsService({
@@ -157,6 +192,9 @@ export class Harness {
   stop(): void {
     if (this.liveTimer) clearInterval(this.liveTimer);
     if (this.publishTimer) clearTimeout(this.publishTimer);
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.recordTimeline([]);
+    this.saveTimeline();
     for (const timer of this.attentionTimers.values()) clearTimeout(timer);
     this.limits.stop();
     this.updates.stop();
@@ -174,7 +212,9 @@ export class Harness {
 
   async updateSettings(patch: Partial<Settings>): Promise<void> {
     const known = Object.fromEntries(
-      Object.entries(patch).filter(([name, value]) => typeof value === typeof defaultSettings[name as keyof Settings]),
+      Object.entries(patch).filter(
+        ([name, value]) => typeof value === typeof defaultSettings[name as keyof Settings] && (name !== 'theme' || isTheme(value)),
+      ),
     );
     this.settings.set(known);
     await this.locateClaude();
@@ -216,8 +256,13 @@ export class Harness {
       this.checkCodeMode();
       const state = this.getState();
       this.trackAttention(state.sessions);
+      this.recordTimeline(state.sessions);
       this.updateSearchFiles();
-      this.ui.publish(state);
+      // As one string, because copying thousands of values between the processes takes far longer.
+      const text = JSON.stringify(state);
+      if (text === this.published) return;
+      this.published = text;
+      this.ui.publish(text);
     }, PUBLISH_DELAY_MS);
   }
 
@@ -231,6 +276,7 @@ export class Harness {
       const tab = tabs.get(key) ?? null;
       const live = this.live.get(accountId)?.get(id);
       const meta = this.meta.get(key);
+      const status = live || tab ? this.statuses.resolve(id, live) : 'done';
       return {
         key,
         id,
@@ -239,13 +285,14 @@ export class Harness {
         cwd: summary?.cwd ?? tab?.cwd ?? '',
         branch: summary?.branch ?? null,
         lastActivity: summary?.lastActivity ?? tab?.openedAt ?? 0,
-        status: live || tab ? this.statuses.resolve(id, live) : 'done',
+        status,
         live: live !== undefined || tab !== null,
         tabId: tab?.id ?? null,
         context: (tab && this.contextUsage.get(tab.id)) ?? null,
         pinned: meta.pinned ?? false,
         archived: meta.archived ?? false,
         unread: this.unread.has(key),
+        approval: status === 'waiting' ? (this.approvals.get(id) ?? null) : null,
         codeMode: summary?.codeMode ?? tab?.codeMode ?? false,
       };
     };
@@ -270,20 +317,33 @@ export class Harness {
   }
 
   private updateSearchFiles(): void {
+    if (!this.index.ready || this.searchTimer) return;
     const files = this.index.list().map(({ key, path, size, modifiedAt }) => ({ key, path, size, modifiedAt }));
     const fingerprint = files.map(({ key, size }) => `${key}${size}`).join();
-    if (!this.index.ready || fingerprint === this.searchFingerprint) return;
+    if (fingerprint === this.searchFingerprint) return;
     this.searchFingerprint = fingerprint;
     this.search.setFiles(files);
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null;
+      this.updateSearchFiles();
+    }, SEARCH_UPDATE_MS);
   }
 
-  private async pollLive(): Promise<void> {
+  /** Calls during a poll share it, so a slow disk never has two of them at work. */
+  private pollLive(): Promise<void> {
+    this.polling ??= this.readLive().finally(() => (this.polling = null));
+    return this.polling;
+  }
+
+  private async readLive(): Promise<void> {
     const live = new Map<string, Map<string, LiveSession>>();
     const logins: typeof this.logins = new Map();
-    for (const account of this.accounts.list()) {
-      live.set(account.id, await readLiveSessions(account));
-      const { signedIn, email } = await this.configs.read(account);
-      logins.set(account.id, { signedIn, email });
+    const readings = await Promise.all(
+      this.accounts.list().map(async (account) => ({ id: account.id, sessions: await readLiveSessions(account), login: await this.configs.read(account) })),
+    );
+    for (const { id, sessions, login } of readings) {
+      live.set(id, sessions);
+      logins.set(id, { signedIn: login.signedIn, email: login.email });
     }
     const fingerprint = JSON.stringify([[...live].map(([id, sessions]) => [id, [...sessions.values()]]), [...logins]]);
     this.live = live;
@@ -315,6 +375,7 @@ export class Harness {
         dirty = this.unread.delete(sessionKey(tab.accountId, tab.sessionId)) || dirty;
       }
     }
+    for (const [tabId, key] of this.endedTabs) if (this.visibleTabs.has(tabId)) dirty = this.unread.delete(key) || dirty;
     if (dirty) this.changed();
   }
 
@@ -352,6 +413,62 @@ export class Harness {
     if (this.settings.get().notifications) this.ui.notify(session, account, session.status);
   }
 
+  // ---- approvals ----
+
+  /**
+   * Claude Code asks in its own terminal, with "Yes" selected first, and Escape says no. A key press is the only
+   * answer that it treats exactly like one from the user, so that is what this sends.
+   */
+  answerApproval(tabId: string, allow: boolean): void {
+    const tab = this.terminals.get(tabId);
+    if (!tab?.sessionId || !this.approvals.delete(tab.sessionId)) return;
+    this.terminals.write(tabId, allow ? '\r' : '\x1b');
+    this.changed();
+  }
+
+  // ---- the day strip ----
+
+  private recordTimeline(sessions: SessionView[]): void {
+    const now = Date.now();
+    const close = (key: string, open: { status: SessionStatus; from: number }) => {
+      if (now - open.from >= TIMELINE_MIN_MS) this.timeline.get().spans.push({ key, status: open.status, from: open.from, to: now });
+      this.openSpans.delete(key);
+      this.saveTimelineLater();
+    };
+    const live = new Set<string>();
+    for (const { key, status, live: isLive } of sessions) {
+      if (!isLive) continue;
+      live.add(key);
+      const open = this.openSpans.get(key);
+      if (open?.status === status) continue;
+      if (open) close(key, open);
+      this.openSpans.set(key, { status, from: now });
+    }
+    for (const [key, open] of this.openSpans) if (!live.has(key)) close(key, open);
+  }
+
+  private saveTimelineLater(): void {
+    this.timelineTimer ??= setTimeout(() => this.saveTimeline(), TIMELINE_SAVE_MS);
+  }
+
+  private saveTimeline(): void {
+    if (this.timelineTimer) clearTimeout(this.timelineTimer);
+    this.timelineTimer = null;
+    const since = Date.now() - TIMELINE_DAYS * 86_400_000;
+    try {
+      this.timeline.set({ spans: this.timeline.get().spans.filter((span) => span.to >= since) });
+    } catch {
+      // Kept in memory. The next change tries again.
+    }
+  }
+
+  getTimeline(): TimelineSpan[] {
+    const now = Date.now();
+    const since = now - TIMELINE_DAYS * 86_400_000;
+    const open = [...this.openSpans].map(([key, { status, from }]) => ({ key, status, from, to: now }));
+    return [...this.timeline.get().spans, ...open].filter((span) => span.to >= since);
+  }
+
   // ---- calls from Claude Code ----
 
   private onHook(tabId: string, event: Record<string, unknown>): void {
@@ -359,6 +476,8 @@ export class Harness {
     if (!tab || typeof event.session_id !== 'string') return;
     if (event.hook_event_name !== 'SessionEnd') this.followSession(tab, event.session_id);
     const status = statusFromHook(event);
+    if (event.hook_event_name === 'PermissionRequest') this.approvals.set(event.session_id, approvalOf(event, Date.now()));
+    else if (status && status !== 'waiting') this.approvals.delete(event.session_id);
     if (status) {
       this.statuses.record(event.session_id, status, Date.now());
       this.changed();
@@ -433,6 +552,8 @@ export class Harness {
   }
 
   private async accountsChanged(): Promise<void> {
+    // A poll that is already running does not know the new list.
+    await this.polling;
     await this.pollLive();
     this.changed();
     void this.index.scan();
@@ -477,6 +598,44 @@ export class Harness {
     this.meta.remove(key);
     this.index.remove(key);
     return true;
+  }
+
+  /**
+   * Continues a session in another account: its transcript is copied, line by line, into the same project folder
+   * of that account under a new id. Claude Code only resumes sessions of its own folder, so a copy is the only way,
+   * and the original is never touched.
+   */
+  async handoff(key: string, accountId: string): Promise<HandoffResult> {
+    const session = this.index.get(key);
+    const target = this.accounts.find(accountId);
+    if (!session?.summary) return { ok: false, error: 'session-missing' };
+    if (!target || target.id === session.accountId) return { ok: false, error: 'account-missing' };
+    // The tab was closed just before this. Its process can take a moment to go.
+    for (let attempt = 0; this.isLive(key); attempt++) {
+      if (attempt === 8) return { ok: false, error: 'session-live' };
+      await wait(400);
+      await this.pollLive();
+    }
+    const id = randomUUID();
+    const folder = join(target.configDir, 'projects', basename(dirname(session.path)));
+    try {
+      const text = await readFile(session.path, 'utf8');
+      await mkdir(folder, { recursive: true });
+      const own = new RegExp(`("sessionId"\\s*:\\s*)"${session.id}"`, 'g');
+      await writeFile(join(folder, `${id}.jsonl`), text.replace(own, `$1"${id}"`), { flag: 'wx' });
+      const attachments = session.path.replace(/\.jsonl$/i, '');
+      if (await isDirectory(attachments)) await cp(attachments, join(folder, id), { recursive: true });
+    } catch {
+      return { ok: false, error: 'copy-failed' };
+    }
+    const { title } = this.meta.get(key);
+    if (title) this.meta.patch(sessionKey(target.id, id), { title, titleBefore: session.summary.customTitle });
+    await this.index.scan();
+    return this.index.get(sessionKey(target.id, id))?.summary ? { ok: true, sessionId: id } : { ok: false, error: 'copy-failed' };
+  }
+
+  private isLive(key: string): boolean {
+    return this.sessionViews().find((view) => view.key === key)?.live ?? false;
   }
 
   searchSessions(query: string): Promise<SearchHit[]> {
@@ -534,8 +693,12 @@ export class Harness {
     return { ok: true, sessionId };
   }
 
+  /** Also called for a tab whose process has already ended. */
   closeTab(tabId: string): void {
     this.terminals.close(tabId);
+    const key = this.endedTabs.get(tabId);
+    this.endedTabs.delete(tabId);
+    if (key && this.unread.delete(key)) this.changed();
   }
 
   write(tabId: string, data: string): void {
@@ -547,7 +710,10 @@ export class Harness {
   }
 
   private onTabExit(tab: Tab, exitCode: number): void {
-    if (tab.sessionId) this.statuses.forget(tab.sessionId);
+    if (tab.sessionId) {
+      this.statuses.forget(tab.sessionId);
+      this.endedTabs.set(tab.id, sessionKey(tab.accountId, tab.sessionId));
+    }
     this.contexts.delete(tab.id);
     this.contextUsage.delete(tab.id);
     this.limits.forgetTab(tab.id);

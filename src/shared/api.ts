@@ -1,4 +1,4 @@
-import type { Account, AppState, OpenTabRequest, OpenTabResult, SearchHit, Settings, UpdateView } from './types';
+import type { Account, AppState, HandoffResult, OpenTabRequest, OpenTabResult, SearchHit, Settings, TimelineSpan, UpdateView } from './types';
 
 /** What the preload script exposes to the renderer as window.lora. */
 export interface LoraApi {
@@ -28,6 +28,14 @@ export interface LoraApi {
   resize(tabId: string, cols: number, rows: number): void;
   /** Tells the main process which tabs the user can see, so it knows what is unread. */
   setVisibleTabs(tabIds: string[]): void;
+  /** Answers the approval a tab waits for, the way a key press in its terminal would. */
+  answerApproval(tabId: string, allow: boolean): void;
+  /** Copies a session to another account and returns the id of the copy. The original stays as it is. */
+  handoff(key: string, accountId: string): Promise<HandoffResult>;
+  /** What the open sessions did over the last seven days. */
+  getTimeline(): Promise<TimelineSpan[]>;
+  /** A small window that stays on top of the others. */
+  setMini(on: boolean): Promise<void>;
 
   checkForUpdates(): Promise<UpdateView>;
   /** Downloads the new version, installs it and starts the app again. */
@@ -38,7 +46,8 @@ export interface LoraApi {
   clipboardHasOnlyImage(): Promise<boolean>;
   pathForFile(file: File): string;
 
-  onState(listener: (state: AppState) => void): void;
+  /** Passes an AppState as JSON, because copying one string is much faster than copying every value in it. */
+  onState(listener: (state: string) => void): void;
   onTabData(listener: (tabId: string, data: string) => void): void;
   onTabExit(listener: (tabId: string, exitCode: number) => void): void;
   onFocusTab(listener: (tabId: string) => void): void;
