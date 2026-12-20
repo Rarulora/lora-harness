@@ -32,7 +32,7 @@ async function launch(
 ): Promise<void> {
   const tabId = crypto.randomUUID();
   const { accountId, kind, sessionId } = request;
-  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false };
+  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, cwd: request.cwd };
   const before = store.layout;
   store.tabs.set(tabId, tab);
   views.set(
@@ -101,7 +101,11 @@ export async function addAccount(): Promise<void> {
 export async function resumeTab(tab: UiTab): Promise<void> {
   if (tab.kind === 'login') return launch({ accountId: tab.accountId, kind: 'login' }, { reuse: tab });
   const session = findSession(tab.sessionKey);
-  if (!session) return toast(t('error.session-missing'));
+  if (!session) {
+    // It ended before its first message, so there is nothing to resume. Start again in the same folder.
+    if (!tab.cwd) return toast(t('error.session-missing'));
+    return launch({ accountId: tab.accountId, kind: 'session', cwd: tab.cwd }, { reuse: tab });
+  }
   await launch({ accountId: session.accountId, kind: 'session', sessionId: session.id }, { reuse: tab });
 }
 

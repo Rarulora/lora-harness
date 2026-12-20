@@ -10,6 +10,8 @@ export interface UiTab {
   /** Kept after the process ends, so the tab can be resumed. */
   sessionKey: string | null;
   exited: boolean;
+  /** The folder a new session was started in. */
+  cwd: string | undefined;
 }
 
 export const store = {
