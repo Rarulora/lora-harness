@@ -353,9 +353,21 @@ test('keeps every pane in place over a restart and resumes all of them', async (
 });
 
 test('offers an update, shows its progress and asks before it stops a working session', async () => {
+  // The app sends its state whenever a session changes, so the made-up update has to be part of every message.
+  await app.evaluate(({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0]!;
+    const send = webContents.send.bind(webContents);
+    webContents.send = (channel, ...args) => {
+      const { update } = globalThis as unknown as { update?: object };
+      send(channel, ...(channel === 'state' && update ? [{ ...args[0], update }] : args));
+    };
+  });
   const show = async (update: object) => {
     const state = await page.evaluate(() => (window as unknown as { lora: { getState(): Promise<object> } }).lora.getState());
-    await app.evaluate(({ BrowserWindow }, next) => BrowserWindow.getAllWindows()[0]!.webContents.send('state', next), { ...state, update });
+    await app.evaluate(({ BrowserWindow }, next) => {
+      (globalThis as unknown as { update: object }).update = next.update;
+      BrowserWindow.getAllWindows()[0]!.webContents.send('state', next.state);
+    }, { state, update });
   };
   const base = { version: '9.0.0', percent: 0, error: null };
   await expect(page.locator('#update')).toBeEmpty();
