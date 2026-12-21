@@ -20,6 +20,7 @@ A desktop terminal for running Claude Code on Windows: the real Claude Code on t
 - Asks for approvals in one place: a button in the tab bar lists every session that waits for you, with the command, and lets you allow or deny it.
 - A control tower shows all sessions as live cards, a mini mode keeps a small panel on top, and a day strip shows when each session worked or waited over the last 7 days.
 - Continues a conversation in another account with one click when an account reaches its limit.
+- Shows pictures and videos: point at a file name or at `[Image #1]` in the terminal for a preview, click it for the full size. Videos play there too.
 - Finds text in the terminal, and finds sessions, commands, folders and words in conversations from one palette.
 - Four themes: Night, Light, High contrast and Warm.
 - Tells you about new versions, updates itself with one click and then shows what is new.
@@ -91,6 +92,8 @@ Lora Harness, Windows'ta Claude Code kullanmak için bir masaüstü terminalidir
 **Code mode:** Anahtar açıkken yalnızca code mode oturumları listelenir ve yeni oturumlar code mode ile açılır. Claude Code'un deneysel bir özelliğidir.
 
 **Terminal düzeni:** İstediğin kadar terminali birlikte göster. Başlığından sürükleyip yerleştir, çizgilerden boyutlandır, çift tıklayıp tam alan yap.
+
+**Resimler ve videolar:** Terminalde bir dosya adının ya da `[Image #1]` yazısının üzerine gelince önizleme açılır, tıklayınca büyük görünür.
 
 **Güncelleme:** Uygulama açılınca ve dört saatte bir GitHub'a yeni sürüm sorar, Ayarlar'dan kapatabilirsin. Sen tıklamadan hiçbir şey kurulmaz. 0.1.0 kendini güncelleyemez, sonraki sürümü bir kez elle kur.
 

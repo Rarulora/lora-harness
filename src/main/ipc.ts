@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { type BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { translate } from '../i18n';
 import type { OpenTabRequest, Settings } from '../shared/types';
@@ -70,6 +71,14 @@ export function registerIpc(harness: Harness, getWindow: () => BrowserWindow | n
   add('check-for-updates', () => harness.updates.check(true));
   add('install-update', installUpdate);
   add('mark-news-seen', () => harness.markNewsSeen());
+
+  add('find-media', (tabId: string, candidates: string[]) => harness.findMedia(tabId, candidates));
+  on('open-media', (_event, id: string, how: 'app' | 'folder') => {
+    const source = harness.media.source(id);
+    if (!source || !('path' in source)) return;
+    if (how === 'folder') shell.showItemInFolder(resolve(source.path));
+    else void shell.openPath(resolve(source.path));
+  });
 
   on('open-external', (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);

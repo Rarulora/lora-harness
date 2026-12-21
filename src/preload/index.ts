@@ -37,6 +37,8 @@ const api: LoraApi = {
   checkForUpdates: call('check-for-updates'),
   installUpdate: call('install-update'),
   markNewsSeen: call('mark-news-seen'),
+  findMedia: call('find-media'),
+  openMedia: (id, how) => ipcRenderer.send('open-media', id, how),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   clipboardHasOnlyImage: call('clipboard-only-image'),
   pathForFile: (file) => webUtils.getPathForFile(file),

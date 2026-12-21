@@ -28,6 +28,12 @@ export function tokenCount(tokens: number, language: Language): string {
   return `${numbers(language, { maximumFractionDigits: 1 }).format(tokens / 1_000_000)}M`;
 }
 
+/** "840 kB", "1.2 MB". */
+export function fileSize(bytes: number, language: Language): string {
+  const [value, unit] = bytes < 1_000 ? [bytes, 'byte'] : bytes < 999_500 ? [bytes / 1_000, 'kilobyte'] : [bytes / 1_000_000, 'megabyte'];
+  return numbers(language, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: value < 10 ? 1 : 0 }).format(value);
+}
+
 /** "5m", "3h", "2d", then a date. */
 export function ago(time: number, now: number, language: Language): string {
   if (!time) return '';

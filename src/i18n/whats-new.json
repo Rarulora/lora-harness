@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.4.0",
+    "date": "2026-12-21",
+    "en": [
+      "Pictures and videos: point at a file name in the terminal and a preview opens above the pointer. Videos play in it.",
+      "Pictures you paste into the conversation show the same way: point at [Image #1], before or after you send the message.",
+      "Click a name to open the file in full size inside the app, with sound and a seek bar for videos. From there you can show it in its folder or open it in its own app.",
+      "Files are found wherever a project keeps them, also when the terminal shows only a part of the path."
+    ],
+    "tr": [
+      "Resimler ve videolar: terminalde bir dosya adının üzerine gelince farenin üstünde önizleme açılır. Videolar orada oynar.",
+      "Sohbete yapıştırdığın resimler de aynı şekilde görünür: mesajı göndermeden önce ya da sonra [Image #1] yazısının üzerine gel.",
+      "Ada tıklayınca dosya uygulamanın içinde büyük açılır; videolarda ses ve ileri geri sarma vardır. Oradan klasöründe gösterebilir ya da kendi uygulamasında açabilirsin.",
+      "Dosyalar projenin onları tuttuğu yer neresi olursa olsun bulunur, terminal yolun yalnızca bir kısmını gösterse bile."
+    ]
+  },
+  {
     "version": "0.3.0",
     "date": "2026-12-21",
     "en": [

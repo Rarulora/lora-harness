@@ -6,11 +6,14 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import type { ThemeId } from '../shared/types';
 import { h } from './dom';
+import { MediaLinks } from './media-links';
+import { hidePreview } from './media-preview';
 import { store, t } from './store';
 import { findColors, minimumContrast, terminalThemes } from './terminal-themes';
 
 
 const openLink = (_event: MouseEvent, url: string) => window.lora.openExternal(url);
+const isFileLink = (url: string) => /^file:/i.test(url);
 /** Claude Code reads Escape + Enter as "new line" and Alt+V as "paste image". */
 const NEW_LINE = '\x1b\r';
 const PASTE_IMAGE = '\x1bv';
@@ -29,6 +32,7 @@ const FRAME_ONLY = /^[\s─━═│┃╭╮╰╯┌┐└┘├┤>]*$/;
 export class TerminalView {
   readonly element = h('div', { className: 'terminal-host' });
   private readonly terminal: Terminal;
+  private readonly media: MediaLinks;
   private readonly fit = new FitAddon();
   private webgl: WebglAddon | null = null;
   private opened = false;
@@ -55,11 +59,18 @@ export class TerminalView {
       lineHeight: 1.15,
       scrollback: 10_000,
       cursorBlink: true,
-      linkHandler: { activate: openLink },
+      linkHandler: {
+        activate: (event, url) => (isFileLink(url) ? void this.media.open(url) : openLink(event, url)),
+        hover: (event, url) => isFileLink(url) && void this.media.hover(event, url),
+        leave: hidePreview,
+        allowNonHttpProtocols: true,
+      },
       windowsPty: { backend: 'conpty', buildNumber: store.app.windowsBuild },
     });
     this.terminal.loadAddon(this.fit);
     this.terminal.loadAddon(new WebLinksAddon(openLink));
+    this.media = new MediaLinks(tabId, this.terminal);
+    this.terminal.registerLinkProvider(this.media);
     this.terminal.loadAddon(new Unicode11Addon());
     this.terminal.loadAddon(this.search);
     this.search.onDidChangeResults(({ resultIndex, resultCount }) => {
@@ -213,6 +224,7 @@ export class TerminalView {
   dispose(): void {
     TerminalView.all.delete(this);
     this.releaseWebgl();
+    hidePreview();
     this.terminal.dispose();
     this.element.remove();
   }

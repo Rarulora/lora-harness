@@ -4,6 +4,7 @@ import { release } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isTheme } from '../shared/themes';
+import type { MediaRef } from '../shared/media';
 import type {
   Account,
   Approval,
@@ -28,6 +29,7 @@ import { type UserStatusLine, buildSessionSettings } from './hooks/session-setti
 import { readUserStatusLine, runUserStatusLine } from './hooks/user-statusline';
 import { LimitsService } from './limits/service';
 import { runUsageCommand } from './limits/usage-command';
+import { MediaResolver } from './media/resolver';
 import { SessionIndex, appendCustomTitle, sessionKey } from './sessions/index';
 import { type LiveSession, readLiveSessions } from './sessions/live';
 import { SessionMetaStore } from './sessions/meta';
@@ -101,6 +103,7 @@ interface TabContext {
 export class Harness {
   readonly accounts: AccountService;
   readonly updates: Updates;
+  readonly media: MediaResolver;
   private readonly news: JsonStore<{ seenVersion: string }>;
   private updatedFrom: string | null;
   private readonly settings: JsonStore<Settings>;
@@ -147,6 +150,7 @@ export class Harness {
   ) {
     const file = (name: string) => join(paths.userData, name);
     this.runDirectory = file('run');
+    this.media = new MediaResolver(paths.home);
     this.settings = new JsonStore<Settings>(file('settings.json'), defaultSettings);
     this.accounts = new AccountService(file('accounts.json'), join(paths.home, '.lora-harness', 'accounts'), paths.home);
     this.news = new JsonStore(file('news.json'), { seenVersion: '' });
@@ -644,6 +648,18 @@ export class Harness {
 
   folderOf(key: string): string | null {
     return this.sessionViews().find((session) => session.key === key)?.cwd || null;
+  }
+
+  /** The picture or video that text in a tab's terminal names, or null. */
+  async findMedia(tabId: string, candidates: string[]): Promise<MediaRef | null> {
+    const tab = this.terminals.get(tabId);
+    const key = tab?.sessionId ? sessionKey(tab.accountId, tab.sessionId) : this.endedTabs.get(tabId);
+    const session = key ? this.index.get(key) : undefined;
+    const account = this.accounts.find(tab?.accountId ?? session?.accountId ?? '');
+    const cwd = tab?.cwd ?? session?.summary?.cwd;
+    if (!account || !cwd) return null;
+    const sessionId = tab?.sessionId ?? session?.id ?? null;
+    return this.media.resolve({ cwd, sessionId, configDir: account.configDir, transcript: session?.path ?? null }, candidates);
   }
 
   // ---- tabs ----

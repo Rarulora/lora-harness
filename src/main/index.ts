@@ -4,11 +4,13 @@ import { BrowserWindow, Menu, app, dialog, shell } from 'electron';
 import { translate } from '../i18n';
 import { Harness } from './harness';
 import { registerIpc } from './ipc';
+import { allowMediaScheme, serveMedia } from './media/protocol';
 import { showNotification } from './notifications';
 import { releaseFeed } from './update-feed';
 import { createWindow } from './window';
 
 app.setAppUserModelId('dev.loraharness.app');
+allowMediaScheme();
 
 let window: BrowserWindow | null = null;
 /** The user has agreed to stop everything for an update. */
@@ -81,6 +83,7 @@ async function main(): Promise<void> {
     harness.updates.install();
   };
 
+  serveMedia((id) => harness.media.source(id));
   registerIpc(harness, () => window, installUpdate);
   await harness.start();
 

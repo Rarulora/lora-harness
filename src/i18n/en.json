@@ -225,5 +225,8 @@
   "error.copy-failed": "The conversation could not be copied to the other account.",
   "welcome.tower": "control tower",
   "welcome.find": "find in terminal",
+  "media.showInFolder": "Show in folder",
+  "media.openInApp": "Open in default app",
+  "media.cannotShow": "This format cannot be shown here.",
   "time.now": "now"
 }

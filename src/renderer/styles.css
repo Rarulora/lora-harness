@@ -2043,3 +2043,73 @@ dialog .day-tabs button {
   bottom: 8px;
   background: var(--track-strong);
 }
+
+/* pictures and videos named in a terminal */
+.media-preview {
+  position: fixed;
+  z-index: 30;
+  max-width: min(560px, calc(100vw - 16px));
+  padding: 6px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+  visibility: hidden;
+  /* It must not take the pointer from the text it belongs to. */
+  pointer-events: none;
+}
+
+.media-preview.ready {
+  visibility: visible;
+}
+
+.media-preview img,
+.media-preview video,
+.media-viewer img,
+.media-viewer video {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+  /* Shows where a picture is transparent. */
+  background: repeating-conic-gradient(var(--track) 0 25%, var(--ground) 0 50%) 0 0 / 16px 16px;
+}
+
+/* The room less the padding and the line below the picture. */
+.media-preview img,
+.media-preview video {
+  max-height: min(400px, calc(var(--room) - 44px));
+}
+
+.media-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 6px;
+  font-size: 12px;
+}
+
+.media-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-details {
+  flex: none;
+  color: var(--muted);
+}
+
+.media-failed {
+  padding: 12px;
+  color: var(--muted);
+}
+
+dialog.media-viewer {
+  width: fit-content;
+  min-width: min(420px, calc(100vw - 48px));
+  max-width: calc(100vw - 48px);
+}
+
+.media-viewer img,
+.media-viewer video {
+  max-height: calc(100vh - 230px);
+}

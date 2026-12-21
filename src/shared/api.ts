@@ -1,3 +1,4 @@
+import type { MediaRef } from './media';
 import type { Account, AppState, HandoffResult, OpenTabRequest, OpenTabResult, SearchHit, Settings, TimelineSpan, UpdateView } from './types';
 
 /** What the preload script exposes to the renderer as window.lora. */
@@ -42,6 +43,10 @@ export interface LoraApi {
   installUpdate(): Promise<void>;
   markNewsSeen(): Promise<void>;
 
+  /** Finds the picture or video that text in a terminal names. The candidates are readings of the same text. */
+  findMedia(tabId: string, candidates: string[]): Promise<MediaRef | null>;
+  /** Opens a found file in its own app, or shows it in its folder. */
+  openMedia(id: string, how: 'app' | 'folder'): void;
   openExternal(url: string): void;
   clipboardHasOnlyImage(): Promise<boolean>;
   pathForFile(file: File): string;

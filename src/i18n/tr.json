@@ -225,5 +225,8 @@
   "error.copy-failed": "Konuşma diğer hesaba kopyalanamadı.",
   "welcome.tower": "kontrol kulesi",
   "welcome.find": "terminalde bul",
+  "media.showInFolder": "Klasörde göster",
+  "media.openInApp": "Varsayılan uygulamada aç",
+  "media.cannotShow": "Bu biçim burada gösterilemiyor.",
   "time.now": "şimdi"
 }

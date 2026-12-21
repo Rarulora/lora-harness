@@ -1,12 +1,14 @@
 import { languages } from '../i18n';
 import notes from '../i18n/whats-new.json';
 import { isLimitReached, limitsAt, suggestAccount } from '../shared/limits';
+import type { MediaRef } from '../shared/media';
 import { folderName } from '../shared/text';
 import type { AccountView, Language, SessionView } from '../shared/types';
 import { notesSince } from '../shared/whats-new';
 import { accountLabel } from './account-label';
 import { h } from './dom';
 import { limitBars } from './limit-bars';
+import { mediaDetails, mediaElement, releaseMedia } from './media-preview';
 import { findAccount, preferences, sessionTitle, store, t } from './store';
 import { chooseTheme, previewTheme, themeNames } from './theme';
 import { terminalThemes } from './terminal-themes';
@@ -105,6 +107,30 @@ export async function addAccountDialog(): Promise<string | null> {
   if (!account) return null;
   const state = await window.lora.getState();
   return state.accounts.find(({ id }) => id === account.id)?.signedIn ? null : account.id;
+}
+
+/** A picture or video as large as the window allows. */
+export async function mediaDialog(ref: MediaRef): Promise<void> {
+  const details = h('span', { className: 'media-details' }, mediaDetails(ref, 0, 0));
+  const media = mediaElement(ref, true, (width, height) => (details.textContent = mediaDetails(ref, width, height)));
+  const open = (how: 'app' | 'folder', label: string) =>
+    ref.path && h('button', { type: 'button', onClick: () => window.lora.openMedia(ref.id, how) }, label);
+  await modal<null>(
+    ref.name,
+    (close) => [
+      media,
+      h('div', { className: 'media-caption' }, h('span', { className: 'media-name', title: ref.path }, ref.path), details),
+      h(
+        'div',
+        { className: 'actions' },
+        open('folder', t('media.showInFolder')),
+        open('app', t('media.openInApp')),
+        h('button', { type: 'button', autofocus: true, onClick: () => close(null) }, t('common.close')),
+      ),
+    ],
+    'media-viewer',
+  );
+  releaseMedia(media);
 }
 
 export interface NewSessionChoice {
