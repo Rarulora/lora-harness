@@ -3,14 +3,21 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { release } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { isTheme } from '../shared/themes';
+import { translate } from '../i18n';
+import { isLimitReached, limitsAt } from '../shared/limits';
+import { cleanSettings, defaultSettings } from '../shared/settings';
 import type { MediaRef } from '../shared/media';
+import type { Orchestra } from '../shared/orchestra';
 import type {
   Account,
+  AccountLimits,
+  ActivityView,
   Approval,
   HandoffResult,
   AppState,
+  ChangesResult,
   ContextUsage,
+  DiffResult,
   OpenTabRequest,
   OpenTabResult,
   SearchHit,
@@ -18,11 +25,15 @@ import type {
   SessionView,
   Settings,
   TimelineSpan,
+  WorktreeResult,
 } from '../shared/types';
 import { updatedFrom } from '../shared/whats-new';
 import { ClaudeConfigReader, configFilePath } from './accounts/config-file';
 import { discoverAccounts } from './accounts/discovery';
 import { AccountService } from './accounts/service';
+import { changedFilePath, readChanges, readDiff } from './git/changes';
+import { repositoryRoot } from './git/run';
+import { Worktrees } from './git/worktrees';
 import { parseContextUsage } from './hooks/context-usage';
 import { HookServer } from './hooks/server';
 import { type UserStatusLine, buildSessionSettings } from './hooks/session-settings';
@@ -30,11 +41,16 @@ import { readUserStatusLine, runUserStatusLine } from './hooks/user-statusline';
 import { LimitsService } from './limits/service';
 import { runUsageCommand } from './limits/usage-command';
 import { MediaResolver } from './media/resolver';
+import { ASK_RULES } from './orchestra/rules';
+import { Orchestras } from './orchestra/service';
+import { countActivity } from './sessions/activity';
+import { exportMarkdown } from './sessions/export';
 import { SessionIndex, appendCustomTitle, sessionKey } from './sessions/index';
 import { type LiveSession, readLiveSessions } from './sessions/live';
 import { SessionMetaStore } from './sessions/meta';
 import { SessionSearch } from './sessions/search';
 import { StatusTracker, statusFromHook } from './sessions/status';
+import { toolDetail } from './sessions/tool-detail';
 import { claudeEnv, commandFor, findClaude, launchArgs } from './terminal/claude-cli';
 import { type Tab, TerminalManager } from './terminal/manager';
 import { isDirectory, isFile } from './util/fs';
@@ -52,26 +68,22 @@ const TIMELINE_SAVE_MS = 30_000;
 /** Shorter stretches are noise, such as a tool that was approved automatically. */
 const TIMELINE_MIN_MS = 1_000;
 const APPROVAL_DETAIL = 400;
+const PLAN_CHECK_MS = 10_000;
+/** The clock of this computer can be a little ahead of the one that counts. */
+const PLAN_GRACE_MS = 45_000;
+/** After this the session goes on even if nobody has reported the new limits yet. */
+const PLAN_PATIENCE_MS = 5 * 60_000;
 
 /** The part of a tool call that tells the user what it is about to do. */
 function approvalOf(event: Record<string, unknown>, at: number): Approval {
-  const input = event.tool_input && typeof event.tool_input === 'object' ? (event.tool_input as Record<string, unknown>) : {};
-  const known = ['command', 'file_path', 'notebook_path', 'url', 'pattern', 'path', 'description'].map((name) => input[name]);
-  const first = known.find((value): value is string => typeof value === 'string' && value.trim() !== '');
-  const detail = first ?? (Object.keys(input).length ? JSON.stringify(input) : '');
-  return { tool: typeof event.tool_name === 'string' ? event.tool_name : '', detail: detail.slice(0, APPROVAL_DETAIL), at };
+  return { tool: typeof event.tool_name === 'string' ? event.tool_name : '', detail: toolDetail(event.tool_input, APPROVAL_DETAIL), at };
 }
 
-export const defaultSettings: Settings = {
-  language: 'en',
-  remoteControl: true,
-  codeMode: false,
-  notifications: true,
-  fontSize: 14,
-  updateChecks: true,
-  claudePath: '',
-  theme: 'night',
-};
+/** When the limits that are full now start again. */
+function resetOf(limits: AccountLimits, now: number): number {
+  const { fiveHour, weekly } = limitsAt(limits, now);
+  return Math.max(now, ...[fiveHour, weekly].map(({ usedPercent, resetsAt }) => ((usedPercent ?? 0) >= 100 ? (resetsAt ?? 0) : 0)));
+}
 
 export interface HarnessPaths {
   userData: string;
@@ -87,12 +99,16 @@ export interface HarnessUi {
   publish(state: string): void;
   tabData(tabId: string, data: string): void;
   tabExit(tabId: string, exitCode: number): void;
+  orchestras(list: Orchestra[]): void;
   isFocused(): boolean;
   notify(session: SessionView, account: Account, status: SessionStatus): void;
   trash(path: string): Promise<void>;
   /** A session that was to start in Code Mode runs without it. */
   codeModeMissing(): void;
 }
+
+/** What a session without a visible terminal has written, for the moment its terminal is opened. */
+const MAX_BACKGROUND = 400_000;
 
 interface TabContext {
   userStatusLine: UserStatusLine | null;
@@ -107,6 +123,8 @@ export class Harness {
   private readonly news: JsonStore<{ seenVersion: string }>;
   private updatedFrom: string | null;
   private readonly settings: JsonStore<Settings>;
+  /** The settings file with everything this version cannot use left out. */
+  private current: Settings;
   private readonly configs = new ClaudeConfigReader();
   private readonly limits: LimitsService;
   private readonly index: SessionIndex;
@@ -140,6 +158,14 @@ export class Harness {
   /** By session key: what each open session is doing now and since when. */
   private readonly openSpans = new Map<string, { status: SessionStatus; from: number }>();
   private timelineTimer: NodeJS.Timeout | null = null;
+  /** By tab: when a session that has reached its limit goes on by itself. */
+  private readonly planned = new Map<string, number>();
+  private planTimer: NodeJS.Timeout | null = null;
+  private readonly worktrees: Worktrees;
+  readonly orchestras: Orchestras;
+  /** By tab: the output of sessions that run without a terminal in the window. */
+  private readonly background = new Map<string, string>();
+  private readonly firstRun: boolean;
   private searchFingerprint = '';
   private searchTimer: NodeJS.Timeout | null = null;
 
@@ -152,11 +178,14 @@ export class Harness {
     this.runDirectory = file('run');
     this.media = new MediaResolver(paths.home);
     this.settings = new JsonStore<Settings>(file('settings.json'), defaultSettings);
+    this.current = { ...defaultSettings, ...cleanSettings(this.settings.get()) };
+    this.worktrees = new Worktrees(file('worktrees.json'));
     this.accounts = new AccountService(file('accounts.json'), join(paths.home, '.lora-harness', 'accounts'), paths.home);
     this.news = new JsonStore(file('news.json'), { seenVersion: '' });
+    this.firstRun = this.accounts.needsDiscovery;
     this.updatedFrom = updatedFrom(this.news.get().seenVersion, !this.accounts.needsDiscovery, ui.version);
     if (!this.updatedFrom) this.markNewsSeen();
-    this.updates = new Updates(updateFeed, () => this.settings.get().updateChecks, () => this.changed());
+    this.updates = new Updates(updateFeed, () => this.current.updateChecks, () => this.changed());
     this.meta = new SessionMetaStore(file('sessions.json'));
     this.timeline = new JsonStore(file('timeline.json'), { spans: [] });
     this.index = new SessionIndex(file('session-index.json'), () => this.accounts.list(), () => this.changed());
@@ -173,10 +202,40 @@ export class Harness {
     this.hooks = new HookServer({
       onHook: (tabId, event) => this.onHook(tabId, event),
       onStatusline: (tabId, payload, raw) => this.onStatusline(tabId, payload, raw),
+      onMcp: (id, message) => this.orchestras.onMcp(id, message),
     });
     this.terminals = new TerminalManager({
-      onData: (tabId, data) => ui.tabData(tabId, data),
+      onData: (tabId, data) => {
+        const known = this.background.get(tabId);
+        if (known === undefined) ui.tabData(tabId, data);
+        else this.background.set(tabId, (known + data).slice(-MAX_BACKGROUND));
+      },
       onExit: (tab, exitCode) => this.onTabExit(tab, exitCode),
+    });
+    this.orchestras = new Orchestras(file('orchestras.json'), {
+      sessions: () => this.sessionViews(),
+      accounts: () => this.accounts.list().map(({ id, name }) => ({ id, name, signedIn: this.logins.get(id)?.signedIn ?? false, limits: this.limits.get(id) })),
+      transcript: (key) => this.index.get(key)?.path ?? null,
+      open: (request) => this.openBackground(request),
+      isReady: (key) => {
+        const [accountId = '', id = ''] = key.split(':');
+        return this.live.get(accountId)?.has(id) ?? false;
+      },
+      close: (tabId) => this.closeTab(tabId),
+      write: (tabId, data) => this.terminals.write(tabId, data),
+      answer: (tabId, allow) => this.answerApproval(tabId, allow),
+      handoff: (key, accountId) => this.handoff(key, accountId),
+      changes: (key) => this.gitChanges(key),
+      addWorktree: (folder, branch) => this.addWorktree(folder, branch),
+      rename: (key, title) => this.renameSession(key, title),
+      notify: (key, status) => {
+        const session = this.sessionViews().find((view) => view.key === key);
+        const account = session && this.accounts.find(session.accountId);
+        if (account && !ui.isFocused() && this.current.notifications) ui.notify(session, account, status);
+      },
+      publish: (list) => ui.orchestras(list),
+      mcpUrl: (id) => `${this.hooks.baseUrl}/mcp/${id}`,
+      file: (name) => join(this.runDirectory, name),
     });
   }
 
@@ -197,8 +256,10 @@ export class Harness {
     if (this.liveTimer) clearInterval(this.liveTimer);
     if (this.publishTimer) clearTimeout(this.publishTimer);
     if (this.searchTimer) clearTimeout(this.searchTimer);
+    if (this.planTimer) clearInterval(this.planTimer);
     this.recordTimeline([]);
     this.saveTimeline();
+    this.orchestras.stop();
     for (const timer of this.attentionTimers.values()) clearTimeout(timer);
     this.limits.stop();
     this.updates.stop();
@@ -211,18 +272,40 @@ export class Harness {
   // ---- state ----
 
   getSettings(): Settings {
-    return this.settings.get();
+    return this.current;
   }
 
   async updateSettings(patch: Partial<Settings>): Promise<void> {
-    const known = Object.fromEntries(
-      Object.entries(patch).filter(
-        ([name, value]) => typeof value === typeof defaultSettings[name as keyof Settings] && (name !== 'theme' || isTheme(value)),
-      ),
-    );
+    const known = cleanSettings(patch);
+    this.current = { ...this.current, ...known };
     this.settings.set(known);
-    await this.locateClaude();
+    if (known.claudePath !== undefined) await this.locateClaude();
     this.changed();
+  }
+
+  /** Looks for Claude Code again, for example after the user has installed it. */
+  async findClaude(): Promise<boolean> {
+    const found = (await this.locateClaude()) !== null;
+    this.changed();
+    return found;
+  }
+
+  /** Counts and versions only: nothing in it says who uses the app or what for. */
+  diagnostics(): Record<string, string | number | boolean> {
+    const views = this.sessionViews();
+    const { theme, accent, density, uiFont, language, remoteControl, codeMode, closeToTray } = this.current;
+    return {
+      version: this.ui.version,
+      windows: release(),
+      claudeFound: this.claude !== null,
+      claudeKind: this.claude?.split('.').at(-1) ?? '',
+      ownClaudePath: this.current.claudePath !== '',
+      accounts: this.accounts.list().length,
+      signedIn: [...this.logins.values()].filter((login) => login.signedIn).length,
+      sessions: views.length,
+      openTabs: this.terminals.list().length,
+      settings: [language, theme, accent, density, uiFont, `remoteControl=${remoteControl}`, `codeMode=${codeMode}`, `closeToTray=${closeToTray}`].join(' '),
+    };
   }
 
   getState(): AppState {
@@ -234,13 +317,14 @@ export class Harness {
         limits: this.limits.get(account.id),
       })),
       sessions: this.sessionViews(),
-      settings: this.settings.get(),
+      settings: this.current,
       claudeFound: this.claude !== null,
       indexing: !this.index.ready,
       version: this.ui.version,
       windowsBuild: Number(release().split('.')[2]) || 0,
       update: this.updates.view,
       updatedFrom: this.updatedFrom,
+      firstRun: this.firstRun && !this.current.welcomed,
     };
   }
 
@@ -250,8 +334,15 @@ export class Harness {
     if (this.news.get().seenVersion !== this.ui.version) this.news.set({ seenVersion: this.ui.version });
   }
 
+  /** How many tabs work and how many wait for the user. */
+  tabCounts(): { running: number; waiting: number } {
+    const open = this.sessionViews().filter((session) => session.tabId);
+    const count = (status: SessionStatus) => open.filter((session) => session.status === status).length;
+    return { running: count('running'), waiting: count('waiting') };
+  }
+
   runningTabs(): number {
-    return this.sessionViews().filter((session) => session.tabId && session.status === 'running').length;
+    return this.tabCounts().running;
   }
 
   private changed(): void {
@@ -261,6 +352,7 @@ export class Harness {
       const state = this.getState();
       this.trackAttention(state.sessions);
       this.recordTimeline(state.sessions);
+      this.orchestras.observe(state.sessions);
       this.updateSearchFiles();
       // As one string, because copying thousands of values between the processes takes far longer.
       const text = JSON.stringify(state);
@@ -281,12 +373,17 @@ export class Harness {
       const live = this.live.get(accountId)?.get(id);
       const meta = this.meta.get(key);
       const status = live || tab ? this.statuses.resolve(id, live) : 'done';
+      const cwd = summary?.cwd ?? tab?.cwd ?? '';
+      const worktree = this.worktrees.find(cwd);
       return {
         key,
         id,
         accountId,
         title: this.meta.titleOf(key, summary),
-        cwd: summary?.cwd ?? tab?.cwd ?? '',
+        cwd,
+        project: worktree?.project ?? cwd,
+        worktree: worktree !== undefined,
+        continuesAt: (tab && this.planned.get(tab.id)) ?? null,
         branch: summary?.branch ?? null,
         lastActivity: summary?.lastActivity ?? tab?.openedAt ?? 0,
         status,
@@ -359,7 +456,7 @@ export class Harness {
   }
 
   private async locateClaude(): Promise<string | null> {
-    this.claude = await findClaude(this.settings.get().claudePath, process.env, this.paths.home);
+    this.claude = await findClaude(this.current.claudePath, process.env, this.paths.home);
     return this.claude;
   }
 
@@ -411,10 +508,11 @@ export class Harness {
 
   private announce(session: SessionView): void {
     const account = this.accounts.find(session.accountId);
-    if (!account || (this.ui.isFocused() && this.visibleTabs.has(session.tabId!))) return;
+    // A lead tells the user what they need to know about its team.
+    if (!account || this.orchestras.owns(session.key) || (this.ui.isFocused() && this.visibleTabs.has(session.tabId!))) return;
     this.unread.add(session.key);
     this.changed();
-    if (this.settings.get().notifications) this.ui.notify(session, account, session.status);
+    if (this.current.notifications) this.ui.notify(session, account, session.status);
   }
 
   // ---- approvals ----
@@ -428,6 +526,57 @@ export class Harness {
     if (!tab?.sessionId || !this.approvals.delete(tab.sessionId)) return;
     this.terminals.write(tabId, allow ? '\r' : '\x1b');
     this.changed();
+  }
+
+  // ---- going on after a limit ----
+
+  planContinue(tabId: string, on: boolean): boolean {
+    const tab = this.terminals.get(tabId);
+    const now = Date.now();
+    if (!on) this.planned.delete(tabId);
+    else if (!tab?.sessionId || !isLimitReached(this.limits.get(tab.accountId), now)) return false;
+    else this.planned.set(tabId, resetOf(this.limits.get(tab.accountId), now));
+    if (this.planned.size) this.planTimer ??= setInterval(() => void this.checkPlans(), PLAN_CHECK_MS);
+    this.changed();
+    return true;
+  }
+
+  private async checkPlans(): Promise<void> {
+    const now = Date.now();
+    for (const [tabId, resetAt] of [...this.planned]) {
+      const tab = this.terminals.get(tabId);
+      if (!tab?.sessionId) {
+        this.planned.delete(tabId);
+        continue;
+      }
+      if (now < resetAt + PLAN_GRACE_MS) continue;
+      const limits = this.limits.get(tab.accountId);
+      if (isLimitReached(limits, now)) {
+        // The other limit is full as well, or this one started again and is full already.
+        this.planned.set(tabId, resetOf(limits, now));
+        continue;
+      }
+      if ((limits.updatedAt ?? 0) < resetAt && now < resetAt + PLAN_PATIENCE_MS) continue;
+      this.planned.delete(tabId);
+      const status = this.statuses.resolve(tab.sessionId, this.live.get(tab.accountId)?.get(tab.sessionId));
+      // Enter would answer a question that only the user should answer.
+      if (status === 'done') await this.typeContinue(tabId);
+    }
+    if (!this.planned.size && this.planTimer) {
+      clearInterval(this.planTimer);
+      this.planTimer = null;
+    }
+    this.changed();
+  }
+
+  /** Escape first, because Claude Code can still show its menu about the limit. */
+  private async typeContinue(tabId: string): Promise<void> {
+    const { language, continueMessage } = this.current;
+    const message = continueMessage.replace(/\p{Cc}+/gu, ' ').trim() || translate(language, 'continue.message');
+    for (const keys of ['\x1b', message, '\r']) {
+      this.terminals.write(tabId, keys);
+      await wait(400);
+    }
   }
 
   // ---- the day strip ----
@@ -473,6 +622,12 @@ export class Harness {
     return [...this.timeline.get().spans, ...open].filter((span) => span.to >= since);
   }
 
+  async getActivity(): Promise<ActivityView> {
+    const { times, pending } = await this.search.activity();
+    const projects = new Map(this.sessionViews().map(({ key, project }) => [key, project]));
+    return { counts: countActivity(times, (key) => projects.get(key) ?? ''), pending };
+  }
+
   // ---- calls from Claude Code ----
 
   private onHook(tabId: string, event: Record<string, unknown>): void {
@@ -480,6 +635,11 @@ export class Harness {
     if (!tab || typeof event.session_id !== 'string') return;
     if (event.hook_event_name !== 'SessionEnd') this.followSession(tab, event.session_id);
     const status = statusFromHook(event);
+    // The user went on without waiting.
+    if (event.hook_event_name === 'UserPromptSubmit') {
+      this.planned.delete(tabId);
+      this.orchestras.onSubmit(event.session_id);
+    }
     if (event.hook_event_name === 'PermissionRequest') this.approvals.set(event.session_id, approvalOf(event, Date.now()));
     else if (status && status !== 'waiting') this.approvals.delete(event.session_id);
     if (status) {
@@ -514,6 +674,7 @@ export class Harness {
     if (tab.sessionId === sessionId) return;
     tab.sessionId = sessionId;
     this.contextUsage.delete(tab.id);
+    this.planned.delete(tab.id);
     this.changed();
   }
 
@@ -650,6 +811,60 @@ export class Harness {
     return this.sessionViews().find((session) => session.key === key)?.cwd || null;
   }
 
+  async exportSession(key: string): Promise<{ name: string; text: string } | null> {
+    const view = this.sessionViews().find((session) => session.key === key);
+    const path = this.index.get(key)?.path;
+    if (!view || !path) return null;
+    const { language } = this.current;
+    const date = new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'short' }).format(view.lastActivity);
+    const title = view.title || translate(language, 'session.untitled');
+    const text = await exportMarkdown(path, {
+      title,
+      facts: [view.branch ? `${basename(view.cwd)} (${view.branch})` : basename(view.cwd), date],
+      you: translate(language, 'export.you'),
+      claude: 'Claude',
+    });
+    return { name: `${title.replace(/[<>:"/\\|?*\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'session'}.md`, text };
+  }
+
+  // ---- git ----
+
+  async gitChanges(key: string): Promise<ChangesResult> {
+    const folder = this.folderOf(key);
+    return folder && (await isDirectory(folder)) ? readChanges(folder) : { ok: false, error: 'not-repo' };
+  }
+
+  async gitDiff(key: string, path: string): Promise<DiffResult> {
+    const folder = this.folderOf(key);
+    return folder && (await isDirectory(folder)) ? readDiff(folder, path) : { ok: false, error: 'not-repo' };
+  }
+
+  async changedFile(key: string, path: string): Promise<string | null> {
+    const folder = this.folderOf(key);
+    return folder ? changedFilePath(folder, path) : null;
+  }
+
+  async isRepository(folder: string): Promise<boolean> {
+    if (!(await isDirectory(folder))) return false;
+    const root = await repositoryRoot(folder);
+    return root !== 'git-missing' && root !== 'not-repo';
+  }
+
+  async addWorktree(folder: string, branch: string): Promise<WorktreeResult> {
+    if (!(await isDirectory(folder))) return { ok: false, reason: 'not-repo' };
+    return this.worktrees.add(folder, branch);
+  }
+
+  /** Refuses while a session is open in the worktree. */
+  async removeWorktree(key: string): Promise<string | null> {
+    const worktree = this.worktrees.find(this.folderOf(key) ?? '');
+    if (!worktree) return null;
+    if (this.sessionViews().some((view) => view.live && this.worktrees.find(view.cwd)?.path === worktree.path)) return 'open';
+    const reason = await this.worktrees.remove(worktree);
+    this.changed();
+    return reason;
+  }
+
   /** The picture or video that text in a tab's terminal names, or null. */
   async findMedia(tabId: string, candidates: string[]): Promise<MediaRef | null> {
     const tab = this.terminals.get(tabId);
@@ -664,7 +879,28 @@ export class Harness {
 
   // ---- tabs ----
 
-  async openTab(request: OpenTabRequest): Promise<OpenTabResult> {
+  /** Starts a session for an orchestra. Its terminal is there, but nobody sees it until the user opens it. */
+  private async openBackground({ accountId, sessionId, cwd, args }: { accountId: string; sessionId?: string; cwd?: string; args: string[] }) {
+    const tabId = randomUUID();
+    this.background.set(tabId, '');
+    const result = await this.openTab({ tabId, accountId, kind: 'session', ...(sessionId && { sessionId }), ...(cwd && { cwd }), cols: 120, rows: 40 }, args);
+    if (result.ok && result.sessionId) return { ok: true as const, tabId, sessionId: result.sessionId };
+    this.background.delete(tabId);
+    return { ok: false as const, error: result.ok ? 'spawn-failed' : result.error };
+  }
+
+  /** The window shows the terminal of such a session from now on. Returns what it has written so far, or null when it is gone. */
+  adoptTab(tabId: string, cols: number, rows: number): string | null {
+    const written = this.background.get(tabId);
+    if (written === undefined || !this.terminals.get(tabId)) return null;
+    this.background.delete(tabId);
+    // Claude Code draws its screen again only when the size changes.
+    this.terminals.resize(tabId, cols, rows > 5 ? rows - 1 : rows + 1);
+    setTimeout(() => this.terminals.resize(tabId, cols, rows), 60);
+    return written;
+  }
+
+  async openTab(request: OpenTabRequest, extra: string[] = []): Promise<OpenTabResult> {
     const account = this.accounts.find(request.accountId);
     if (!account) return { ok: false, error: 'account-missing' };
     const claude = await this.locateClaude();
@@ -685,17 +921,18 @@ export class Harness {
       cwd = saved?.summary?.cwd ?? request.cwd ?? '';
       if (!cwd || !(await isDirectory(cwd))) return { ok: false, error: 'folder-missing' };
       sessionId = saved?.id ?? randomUUID();
-      codeMode = saved?.summary ? saved.summary.codeMode : this.settings.get().codeMode;
+      codeMode = saved?.summary ? saved.summary.codeMode : this.current.codeMode;
       env = claudeEnv(process.env, account, codeMode);
       const userStatusLine = await readUserStatusLine(account, cwd);
       const settingsPath = join(this.runDirectory, `${request.tabId}.json`);
-      await writeFile(settingsPath, JSON.stringify(buildSessionSettings(this.hooks.baseUrl, request.tabId, userStatusLine)));
+      await writeFile(settingsPath, JSON.stringify(buildSessionSettings(this.hooks.baseUrl, request.tabId, userStatusLine, extra.length ? ASK_RULES : [])));
       this.contexts.set(request.tabId, { userStatusLine, env });
-      args = launchArgs({
+      const known = launchArgs({
         ...(saved ? { resume: sessionId } : { newSessionId: sessionId }),
         settingsPath,
-        remoteControl: this.settings.get().remoteControl,
+        remoteControl: this.current.remoteControl,
       });
+      args = [...extra, ...known];
     }
 
     const tab: Tab = { id: request.tabId, accountId: account.id, kind: request.kind, sessionId, cwd, openedAt: Date.now(), codeMode };
@@ -717,6 +954,10 @@ export class Harness {
     if (key && this.unread.delete(key)) this.changed();
   }
 
+  closeAllTabs(): void {
+    this.terminals.closeAll();
+  }
+
   write(tabId: string, data: string): void {
     this.terminals.write(tabId, data);
   }
@@ -730,8 +971,10 @@ export class Harness {
       this.statuses.forget(tab.sessionId);
       this.endedTabs.set(tab.id, sessionKey(tab.accountId, tab.sessionId));
     }
+    this.background.delete(tab.id);
     this.contexts.delete(tab.id);
     this.contextUsage.delete(tab.id);
+    this.planned.delete(tab.id);
     this.limits.forgetTab(tab.id);
     void rm(join(this.runDirectory, `${tab.id}.json`), { force: true });
     this.ui.tabExit(tab.id, exitCode);

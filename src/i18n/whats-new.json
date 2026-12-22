@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.5.0",
+    "date": "2026-12-22",
+    "en": [
+      "Orchestra (Ctrl+Shift+O): describe the work once and one session splits it up, hands it to a team of sessions, also in other accounts, and comes back only when you have to decide. No terminal in sight: plans, choices with previews and results come as cards, in a Conversation or a Stage layout. Click a session of the team to read its conversation with all its pictures and to write to it yourself. You set how freely it may work.",
+      "A new layout: a tool rail on the left holds every view, and a status bar along the bottom shows the accounts with their limits. Click an account there for its details and actions.",
+      "Make it yours: in Settings, Appearance you put the parts of the sidebar and the tool rail in order or hide them, and choose the accent color, the font, the spacing and the side of the sidebar.",
+      "Home: with no tab open you see your latest sessions, your projects and the room in each account as rings that fill. Behind them a light on dark legs follows the mouse, and the dots it steps on light up.",
+      "Motion: tabs, lists and windows glide, a light circles the sessions that are working, and a pulse shows how much text they write. Switch between Showy and Calm in Settings or with Ctrl+Shift+E.",
+      "Make your own theme with a few sliders in Settings, Appearance, and pass it on as a file. The terminal follows, and text stays readable whatever you choose. A new theme spreads from where you click.",
+      "Activity (Ctrl+Shift+Y) shows a year of your work day by day, with your longest row of days and your busiest projects.",
+      "Changes (Ctrl+Shift+G) lists the files that changed in the folder of a session and shows the changed lines. One click puts a file into the prompt.",
+      "When an account reaches its limit, choose “Continue when it resets” and the session goes on by itself afterwards.",
+      "A new session can work in a folder of its own (git worktree), so sessions side by side do not touch each other’s files.",
+      "Every shortcut can be changed (F1), and one of them can bring the window up from any program.",
+      "Closing the window can leave the sessions running next to the clock.",
+      "Save a conversation as Markdown or copy it, reopen a closed tab with Ctrl+Shift+T, and undo archiving.",
+      "A short guide helps with the first start, and settings can be moved to another computer."
+    ],
+    "tr": [
+      "Orkestra (Ctrl+Shift+O): işi bir kez anlat; bir oturum onu bölsün, farklı hesaplardaki oturumlardan oluşan ekibe dağıtsın, yalnızca karar vermen gerekince sana dönsün. Ekranda terminal yok: planlar, önizlemeli seçenekler ve sonuçlar kart olarak gelir, Sohbet ve Sahne düzenleri arasında geçebilirsin. Ekipteki bir oturuma tıklayıp sohbetini resimleriyle oku, istersen kendin yaz. Ne kadar serbest çalışacağını sen belirlersin.",
+      "Yeni düzen: soldaki araç rayında bütün görünümler, alttaki durum çubuğunda limitleriyle hesaplar var. Ayrıntılar ve işlemler için oradaki hesaba tıkla.",
+      "Kendine göre düzenle: Ayarlar, Görünüm bölümünde kenar çubuğunun ve araç rayının parçalarını sırala ya da gizle; vurgu rengini, yazıyı, sıklığı ve kenar çubuğunun yerini seç.",
+      "Ana ekran: açık sekme yokken son oturumların, projelerin ve hesaplardaki boş yer dolan halkalarla görünür. Arkada koyu bacaklı bir ışık fareyi izler, bastığı noktalar yanar.",
+      "Hareket: sekmeler, listeler ve pencereler akarak açılır, çalışan oturumların çevresinde ışık döner, nabız çizgisi ne kadar yazdıklarını gösterir. Gösterişli ve Sakin arasında Ayarlar'dan ya da Ctrl+Shift+E ile geçebilirsin.",
+      "Ayarlar, Görünüm bölümünde birkaç kaydırıcıyla kendi temanı yap ve dosya olarak paylaş. Terminal de uyar, ne seçersen seç yazılar okunur kalır. Yeni tema tıkladığın yerden yayılır.",
+      "Etkinlik (Ctrl+Shift+Y), son bir yılını gün gün gösterir: en uzun serin ve en yoğun projelerin de orada.",
+      "Değişiklikler (Ctrl+Shift+G), oturumun klasöründe değişen dosyaları listeler ve değişen satırları gösterir. Tek tıkla dosyayı prompta ekleyebilirsin.",
+      "Hesap limitine ulaşınca “Limit açılınca devam et”i seç, oturum sonra kendiliğinden sürsün.",
+      "Yeni oturum kendine ait bir klasörde (git worktree) çalışabilir; yan yana oturumlar birbirinin dosyalarına dokunmaz.",
+      "Bütün kısayollar değiştirilebilir (F1). Biri de pencereyi her programdan öne getirebilir.",
+      "Pencereyi kapatınca oturumlar saatin yanında çalışmaya devam edebilir.",
+      "Sohbeti Markdown olarak kaydet ya da kopyala, kapattığın sekmeyi Ctrl+Shift+T ile geri aç, arşivlemeyi geri al.",
+      "İlk açılışta kısa bir rehber yardımcı olur, ayarlar başka bir bilgisayara taşınabilir."
+    ]
+  },
+  {
     "version": "0.4.0",
     "date": "2026-12-21",
     "en": [

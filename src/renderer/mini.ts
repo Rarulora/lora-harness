@@ -3,6 +3,7 @@ import { focusTerminal, showTab } from './actions';
 import { approvalActions, approvalDetail } from './approvals';
 import { contextMeter } from './context-meter';
 import { type Part, drawParts, h } from './dom';
+import { withKeys } from './keys';
 import { limitBars } from './limit-bars';
 import { statusMark } from './status';
 import { type UiTab, accountColor, findSession, onRender, render, store, t, tabTitle } from './store';
@@ -35,7 +36,7 @@ function row(tab: UiTab): Part {
     build: () =>
       h(
         'div',
-        { className: `mini-row${tab.exited ? ' ended' : ''}`, onClick: leave(tab.id) },
+        { className: `mini-row${tab.exited ? ' ended' : session?.status === 'running' ? ' flow' : ''}`, onClick: leave(tab.id) },
         h('div', { className: 'mini-row-head' }, statusMark(session), h('span', { className: 'title' }, title), accountTag(tab.accountId), contextMeter(session)),
         session?.approval && !tab.exited && h('div', { className: 'mini-approval' }, approvalDetail(session), approvalActions(session, () => void toggleMini())),
       ),
@@ -48,9 +49,9 @@ function draw(): void {
   const tabs = store.layout.tabs.map((id) => store.tabs.get(id)).filter((tab) => tab !== undefined);
   const count = (status: 'waiting' | 'running') => tabs.filter((tab) => !tab.exited && findSession(tab.sessionKey)?.status === status).length;
   counts.textContent = t('tower.summary', { count: tabs.length, waiting: count('waiting'), running: count('running') });
-  back.title = t('mini.back');
+  back.title = withKeys(t('mini.back'), 'mini');
   back.setAttribute('aria-label', t('mini.back'));
-  drawParts(list, tabs.length ? tabs.map(row) : [{ key: 'empty', sign: store.app.settings.language, build: () => h('p', { className: 'empty' }, t('tower.empty')) }]);
+  drawParts(list, tabs.length ? tabs.map(row) : [{ key: 'empty', sign: store.app.settings.language, build: () => h('p', { className: 'empty' }, t('tower.empty')) }], true);
   const minute = Math.floor(now / 60_000);
   drawParts(
     limits,

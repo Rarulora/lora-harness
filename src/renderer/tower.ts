@@ -3,8 +3,10 @@ import { focusTerminal, showTab, views } from './actions';
 import { approvalActions, approvalDetail } from './approvals';
 import { contextMeter } from './context-meter';
 import { type Part, drawParts, h } from './dom';
+import { enterCards } from './motion';
+import { pulseLine } from './pulse';
 import { statusMark } from './status';
-import { type UiTab, findSession, onRender, store, t, tabTitle } from './store';
+import { type UiTab, findSession, onRender, render, store, t, tabTitle } from './store';
 
 const LINES = 9;
 const REFRESH_MS = 1_000;
@@ -35,7 +37,9 @@ export function toggleTower(): void {
   document.addEventListener('keydown', onEscape, true);
   overlay.hidden = false;
   draw();
+  enterCards(grid.children);
   timer = window.setInterval(draw, REFRESH_MS);
+  render();
   grid.querySelector<HTMLElement>('.tower-card')?.focus();
 }
 
@@ -60,12 +64,12 @@ function card(tab: UiTab): Part {
   const title = tabTitle(tab);
   return {
     key: tab.id,
-    sign: JSON.stringify([title, state, session?.unread, session?.context, session?.approval, lines, store.app.settings.language, store.app.accounts.length]),
+    sign: JSON.stringify([title, state, session?.unread, session?.context, session?.approval, lines, store.app.settings.language, store.app.accounts.length, store.app.settings.motion, store.app.settings.workLight]),
     build: () =>
       h(
         'div',
         {
-          className: `tower-card ${state}`,
+          className: `tower-card ${state}${state === 'running' ? ' glow' : ''}`,
           tabIndex: 0,
           role: 'button',
           data: { tab: tab.id, focus: tab.id },
@@ -80,7 +84,7 @@ function card(tab: UiTab): Part {
         h('pre', { className: 'tower-lines' }, lines.length ? lines.join('\n') : t('tower.noOutput')),
         session?.approval && !tab.exited
           ? h('div', { className: 'tower-approval' }, approvalDetail(session), approvalActions(session, closeTower))
-          : h('div', { className: 'tower-state' }, tab.exited ? t('tab.ended') : t(`session.${session?.status ?? 'done'}`)),
+          : h('div', { className: 'tower-state' }, h('span', {}, tab.exited ? t('tab.ended') : t(`session.${session?.status ?? 'done'}`)), state === 'running' && pulseLine(tab.id)),
       ),
   };
 }
@@ -100,6 +104,7 @@ function draw(): void {
     sorted.length
       ? sorted.map(({ tab }) => card(tab))
       : [{ key: 'empty', sign: store.app.settings.language, build: () => h('p', { className: 'empty' }, t('tower.empty')) }],
+    true,
   );
 }
 

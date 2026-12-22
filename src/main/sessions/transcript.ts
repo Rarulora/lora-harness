@@ -40,6 +40,9 @@ async function readChunk(file: FileHandle, position: number, length: number): Pr
   return buffer.toString('utf8', 0, bytesRead);
 }
 
+/** Claude Code puts tags around text that was pasted into the prompt. */
+export const withoutPasteTags = (text: string): string => text.replace(/<pasted_content id="[^"]*">\n?([\s\S]*?)\n?<\/pasted_content(?: id="[^"]*")?>/g, '$1');
+
 /** The words a person typed, or null for tool results and text that Claude Code wrote itself. */
 export function promptText(line: Line): string | null {
   if (line.type !== 'user' || line.isMeta === true || line.isSidechain === true || !isRecord(line.message)) return null;
@@ -50,7 +53,7 @@ export function promptText(line: Line): string | null {
       : Array.isArray(content)
         ? content.map((part) => (isRecord(part) && part.type === 'text' ? String(part.text) : '')).join(' ')
         : '';
-  const clean = text.trim();
+  const clean = withoutPasteTags(text).trim();
   return !clean || clean.startsWith('<') || clean.startsWith('Caveat:') ? null : clean;
 }
 

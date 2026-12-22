@@ -1,12 +1,19 @@
 import { accountTag } from './account-label';
 import { isLimitReached, suggestAccount } from '../shared/limits';
-import { closeTab, focusTerminal, handoffSession, newSession, resumeAll, resumeTab, showTab, views } from './actions';
+import { closeTab, focusTerminal, handoffSession, newSession, planContinue, resumeAll, resumeTab, showTab, views } from './actions';
 import { toggleInbox, waitingApprovals } from './approvals';
 import { contextMeter } from './context-meter';
 import { type Part, drawParts, h, part } from './dom';
 import { beginDrag } from './drag';
 import { type Divider, type Layout, activeTab, arrange, equalize, moveDivider, splitOrZoom, tileAll, toggleZoom, visibleTabs } from './layout';
+import { clock } from './format';
+import { drawHome } from './home';
+import { mountHomeScene, showHomeScene } from './home-scene';
+import { withKeys } from './keys';
+import { emptyRings } from './limit-rings';
 import { openMenu } from './menu';
+import { enterCards, enterPane } from './motion';
+import { pulseLine } from './pulse';
 import { saveTabs } from './saved-tabs';
 import { tabMenu } from './session-menu';
 import { statusMark } from './status';
@@ -16,7 +23,7 @@ const FIT_DELAY_MS = 40;
 
 const tabbar = document.getElementById('tabbar')!;
 const panes = document.getElementById('panes')!;
-const placeholder = h('div', { className: 'pane-notice full' });
+const placeholder = h('div', { className: 'home-host', hidden: true });
 
 /** Each tab keeps one pane for its whole life. Moving and resizing only changes its position, so no terminal is built again. */
 interface Pane {
@@ -77,20 +84,22 @@ function drawTabs(): void {
   const visible = new Set(visibleTabs(layout));
   const active = activeTab(layout);
   const open = layout.tabs.map((id) => tabs.get(id)).filter((tab) => tab !== undefined);
-  drawParts(strip, open.map((tab) => part(tab.id, tabElement(tab, tab.id === active, visible.has(tab.id)))));
+  drawParts(strip, open.map((tab) => part(tab.id, tabElement(tab, tab.id === active, visible.has(tab.id)))), true);
 
   const waiting = open.filter((tab) => tab.restored).length;
   const bar: Part[] = [
     { key: 'tabs', sign: '', build: () => strip },
-    part('new', h('button', { className: 'bar-button', 'aria-label': t('tab.new'), title: t('tab.new'), onClick: () => void newSession() }, '+')),
+    part('new', h('button', { className: 'bar-button', 'aria-label': t('sidebar.newSession'), title: withKeys(t('sidebar.newSession'), 'newSession'), onClick: () => void newSession() }, '+')),
   ];
-  const approvals = waitingApprovals().length;
+  // The tool rail has this button too, unless the user has hidden it there.
+  const inRail = store.app.settings.railParts.some(({ id, visible: shown }) => id === 'inbox' && shown);
+  const approvals = inRail ? 0 : waitingApprovals().length;
   if (approvals) {
     const label = t('inbox.button', { count: approvals });
     bar.push(
       part(
         'inbox',
-        h('button', { className: 'bar-button inbox-button', title: `${t('inbox.title')} (Ctrl+Shift+A)`, onClick: toggleInbox }, h('span', { className: 'inbox-dot' }), label),
+        h('button', { className: 'bar-button inbox-button', title: withKeys(t('inbox.title'), 'inbox'), onClick: toggleInbox }, h('span', { className: 'inbox-dot' }), label),
       ),
     );
   }
@@ -100,7 +109,7 @@ function drawTabs(): void {
   }
   bar.push(part('drag', h('span', { className: 'drag' })));
   if (layout.tabs.length > 1) {
-    const label = t('tab.showAll');
+    const label = withKeys(t('tab.showAll'), 'showAll');
     bar.push(part('tile', h('button', { className: 'bar-button tile-icon', 'aria-label': label, title: label, onClick: showAll })));
   }
   drawParts(tabbar, bar);
@@ -147,37 +156,17 @@ function listenToTabs(): void {
 }
 
 let lastActive: string | null = null;
+/** Where the tab that was active before is in the bar. */
+let lastPlace = 0;
 
 function revealActiveTab(): void {
   const active = activeTab(store.layout);
   if (active !== lastActive) tabbar.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   lastActive = active;
+  lastPlace = store.layout.tabs.indexOf(active ?? '');
 }
 
 // ---- panes ----
-
-const shortcut = (keys: string, label: string) => h('li', {}, h('kbd', {}, keys), h('span', {}, label));
-
-function welcome(): HTMLElement {
-  return h(
-    'div',
-    { className: 'welcome' },
-    h('h1', {}, t('welcome.title')),
-    h('p', {}, t(store.app.claudeFound ? 'welcome.body' : 'error.claude-not-found')),
-    h(
-      'ul',
-      {},
-      shortcut('Ctrl T', t('welcome.newSession')),
-      shortcut('Ctrl K', t('welcome.quickSwitch')),
-      shortcut('Ctrl Shift Space', t('welcome.tower')),
-      shortcut('Ctrl F', t('welcome.find')),
-      shortcut('Ctrl Tab', t('welcome.nextTab')),
-      shortcut('Ctrl \\', t('welcome.split')),
-      shortcut('Ctrl Shift \\', t('welcome.showAll')),
-      shortcut('Ctrl Shift M', t('welcome.codeMode')),
-    ),
-  );
-}
 
 /** What a pane says when no process runs in it. */
 function notice(tabId: string): HTMLElement {
@@ -196,19 +185,22 @@ function notice(tabId: string): HTMLElement {
   );
 }
 
-/** When the account of a session has run out, the pane offers the account with the most room. */
+/** When the account of a session has run out, the pane offers the account with the most room, or to wait. */
 function limitStrip(tab: UiTab): HTMLElement | null {
   const key = tab.sessionKey;
   const account = findAccount(tab.accountId);
   const now = Date.now();
-  if (tab.kind !== 'session' || tab.restored || !key || !account || !isLimitReached(account.limits, now)) return null;
+  if (tab.kind !== 'session' || tab.restored || !key || !account) return null;
+  const planned = findSession(key)?.continuesAt ?? null;
+  if (planned === null && !isLimitReached(account.limits, now)) return null;
   const other = suggestAccount(store.app.accounts, account.id, now);
-  if (!other) return null;
+  if (!other && planned === null && tab.exited) return null;
   return h(
     'div',
     { className: 'ended handoff' },
-    h('span', {}, t('handoff.limit', { account: account.name })),
-    h('button', { onClick: () => void handoffSession(key, other.id) }, t('handoff.menu', { account: other.name })),
+    h('span', {}, planned === null ? t('handoff.limit', { account: account.name }) : t('continue.planned', { time: clock(planned, now, store.app.settings.language) })),
+    other && h('button', { onClick: () => void handoffSession(key, other.id) }, t('handoff.menu', { account: other.name })),
+    !tab.exited && h('button', { title: t('continue.hint'), onClick: () => void planContinue(tab.id, planned === null) }, t(planned === null ? 'continue.wait' : 'continue.cancel')),
   );
 }
 
@@ -254,10 +246,12 @@ function drawHead(id: string, head: HTMLElement): void {
   const title = tabTitle(tab);
   const account = accountTag(tab.accountId);
   const context = contextMeter(session);
+  const pulse = !tab.exited && session?.status === 'running' && pulseLine(id);
   drawParts(head, [
     part('mark', statusMark(session)),
     part('title', h('span', { className: 'title', title: session?.cwd ? `${title}\n${session.cwd}` : title }, title)),
     ...(account ? [part('account', account)] : []),
+    ...(pulse ? [part('pulse', pulse)] : []),
     ...(context ? [part('context', context)] : []),
     part('zoom', h('button', { className: 'zoom-icon', data: { action: 'zoom' }, 'aria-label': zoomLabel, title: zoomLabel })),
     part('close', h('button', { data: { action: 'close' }, 'aria-label': t('tab.close'), title: t('tab.close') }, '×')),
@@ -285,8 +279,10 @@ function drawPanes(): void {
     if (!pane) drawn.set(id, (pane = createPane(id)));
     const { element, head, body } = pane;
     const rect = arrangement.panes.get(id);
+    const appears = element.hidden && rect !== undefined;
     element.hidden = !rect;
     if (!rect) continue;
+    if (appears) enterPane(body, arrangement.panes.size > 1 ? 0 : layout.tabs.indexOf(id) < lastPlace ? -1 : 1);
     element.style.left = percent(rect.x);
     element.style.top = percent(rect.y);
     element.style.width = percent(rect.width);
@@ -299,8 +295,12 @@ function drawPanes(): void {
     if (messages.map((message) => message.outerHTML).join('') !== pane.notice.innerHTML) pane.notice.replaceChildren(...messages);
     pane.notice.classList.toggle('full', tab.restored);
   }
+  const homeAppears = placeholder.hidden && !arrangement.panes.size;
   placeholder.hidden = arrangement.panes.size > 0;
-  if (!placeholder.hidden) placeholder.replaceChildren(welcome());
+  if (homeAppears) emptyRings();
+  if (!placeholder.hidden) drawHome(placeholder);
+  if (homeAppears) enterCards(placeholder.querySelectorAll('.home-card, .home-columns > section'), 70);
+  showHomeScene(!placeholder.hidden, placeholder);
   for (const view of views.values()) view.setFontSize(store.app.settings.fontSize);
 
   ({ dividers } = arrangement);
@@ -358,6 +358,7 @@ function reportVisible(): void {
 }
 
 export function mountWorkspace(): void {
+  mountHomeScene(panes);
   panes.append(placeholder);
   listenToTabs();
   onRender(() => {

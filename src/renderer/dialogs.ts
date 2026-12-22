@@ -1,22 +1,18 @@
-import { languages } from '../i18n';
 import notes from '../i18n/whats-new.json';
 import { isLimitReached, limitsAt, suggestAccount } from '../shared/limits';
 import type { MediaRef } from '../shared/media';
 import { folderName } from '../shared/text';
-import type { AccountView, Language, SessionView } from '../shared/types';
+import type { AccountView, SessionView } from '../shared/types';
 import { notesSince } from '../shared/whats-new';
 import { accountLabel } from './account-label';
 import { h } from './dom';
+import { recordKeys } from './keys';
 import { limitBars } from './limit-bars';
 import { mediaDetails, mediaElement, releaseMedia } from './media-preview';
 import { findAccount, preferences, sessionTitle, store, t } from './store';
-import { chooseTheme, previewTheme, themeNames } from './theme';
-import { terminalThemes } from './terminal-themes';
-import { toast } from './toast';
-import { THEMES } from '../shared/themes';
 
 /** Shows a modal dialog. `close` resolves the promise; Escape resolves it with null. */
-function modal<T>(title: string, build: (close: (value: T | null) => void) => Node[], className = ''): Promise<T | null> {
+export function modal<T>(title: string, build: (close: (value: T | null) => void, heading: HTMLElement) => Node[], className = ''): Promise<T | null> {
   return new Promise((resolve) => {
     const before = document.activeElement as HTMLElement | null;
     const dialog = h('dialog', { className });
@@ -25,9 +21,11 @@ function modal<T>(title: string, build: (close: (value: T | null) => void) => No
       result = value;
       dialog.close();
     };
-    dialog.append(h('h2', {}, title), ...build(close));
+    const heading = h('h2', {}, title);
+    dialog.append(heading, ...build(close, heading));
     dialog.addEventListener('close', () => {
       dialog.remove();
+      recordKeys(null);
       if (before?.isConnected) before.focus();
       resolve(result);
     });
@@ -136,12 +134,21 @@ export async function mediaDialog(ref: MediaRef): Promise<void> {
 export interface NewSessionChoice {
   accountId: string;
   cwd: string;
+  /** The name of a new branch that gets a folder of its own. */
+  branch?: string;
 }
 
 function recentFolders(accountId: string): string[] {
   const newestFirst = [...store.app.sessions].filter((session) => session.cwd).sort((a, b) => b.lastActivity - a.lastActivity);
   const own = newestFirst.filter((session) => session.accountId === accountId);
-  return [...new Set([...own, ...newestFirst].map((session) => session.cwd))].slice(0, 8);
+  return [...new Set([...own, ...newestFirst].map((session) => session.project))].slice(0, 8);
+}
+
+/** A name that nobody has to think about: "lora/1222-1530". */
+function branchName(): string {
+  const now = new Date();
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `lora/${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
 }
 
 export function newSessionDialog(initial: { accountId?: string | undefined; cwd?: string | undefined }): Promise<NewSessionChoice | null> {
@@ -158,7 +165,31 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
         placeholder: t('newSession.folderPlaceholder'),
         spellcheck: false,
         required: true,
+        onInput: () => checkFolder(),
       });
+      const chosenFolder = () => folder.value.trim().replace(/^"|"$/g, '');
+      const branch = h('input', { type: 'text', id: 'branch', value: branchName(), spellcheck: false, maxLength: 120, 'aria-label': t('worktree.branch') });
+      const ownFolder = h('input', { type: 'checkbox', id: 'own-folder', onChange: () => (ownFolder.checked ? worktree.append(branchRow) : branchRow.remove()) });
+      const branchRow = h('label', { className: 'field' }, h('span', {}, t('worktree.branch')), branch);
+      const worktree = h(
+        'div',
+        { className: 'worktree', hidden: true },
+        h('label', { className: 'toggle' }, ownFolder, h('span', {}, t('worktree.use'), h('small', {}, t('worktree.hint')))),
+      );
+      let checkTimer = 0;
+      /** Only a git repository can have worktrees, so nothing is offered for other folders. */
+      const checkFolder = () => {
+        clearTimeout(checkTimer);
+        checkTimer = window.setTimeout(async () => {
+          const wanted = chosenFolder();
+          const found = wanted !== '' && (await window.lora.isRepository(wanted));
+          if (wanted !== chosenFolder()) return;
+          worktree.hidden = !found;
+          if (found) return;
+          ownFolder.checked = false;
+          branchRow.remove();
+        }, 200);
+      };
       const accountList = h('div', { className: 'choices', role: 'radiogroup', 'aria-label': t('newSession.account') });
       const advice = h('div', { className: 'advice', role: 'status' });
       const recent = h('div', { className: 'recent', role: 'group', 'aria-label': t('newSession.recent') });
@@ -226,6 +257,7 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
                 onClick: () => {
                   folder.value = path;
                   draw();
+                  checkFolder();
                 },
               },
               h('span', {}, folderName(path)),
@@ -235,6 +267,7 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
         );
       };
       draw();
+      checkFolder();
 
       return [
         h(
@@ -242,10 +275,10 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
           {
             onSubmit: (event: Event) => {
               event.preventDefault();
-              const cwd = folder.value.trim().replace(/^"|"$/g, '');
+              const cwd = chosenFolder();
               if (!cwd || !accountId) return;
               preferences.set('lastAccount', accountId);
-              close({ accountId, cwd });
+              close({ accountId, cwd, ...(ownFolder.checked && branch.value.trim() && { branch: branch.value.trim() }) });
             },
           },
           h('div', { className: 'field' }, h('span', {}, t('newSession.account')), accountList),
@@ -266,6 +299,7 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
                     const picked = await window.lora.pickFolder();
                     if (picked) folder.value = picked;
                     draw();
+                    checkFolder();
                   },
                 },
                 t('common.browse'),
@@ -273,6 +307,7 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
             ),
             recent,
           ),
+          worktree,
           store.app.settings.codeMode && h('p', { className: 'dim' }, t('newSession.codeMode')),
           actions(cancelButton(close), h('button', { type: 'submit', className: 'primary' }, t('newSession.start'))),
         ),
@@ -304,140 +339,4 @@ export async function whatsNewDialog(since: string | null = null): Promise<void>
     ],
     'wide',
   );
-}
-
-export async function settingsDialog(): Promise<void> {
-  const { settings, version } = store.app;
-  const update = window.lora.updateSettings;
-  const toggle = (name: 'remoteControl' | 'notifications' | 'codeMode' | 'updateChecks', label: string, hint: string) =>
-    h(
-      'label',
-      { className: 'toggle' },
-      h('input', {
-        type: 'checkbox',
-        checked: settings[name],
-        onChange: (event: Event) => void update({ [name]: (event.target as HTMLInputElement).checked }),
-      }),
-      h('span', {}, label, h('small', {}, hint)),
-    );
-
-  const reopen = await modal<'reopen' | 'news'>(t('settings.title'), (close) => {
-    const language = h(
-      'select',
-      {
-        onChange: async () => {
-          await update({ language: language.value as Language });
-          store.app.settings = { ...store.app.settings, language: language.value as Language };
-          close('reopen');
-        },
-      },
-      ...languages.map(({ id, name }) => h('option', { value: id, selected: id === settings.language }, name)),
-    );
-    const swatches = THEMES.map((id) => {
-      const colors = terminalThemes[id];
-      return h(
-        'button',
-        {
-          type: 'button',
-          className: 'theme-swatch',
-          'aria-pressed': String(id === store.app.settings.theme),
-          style: `--swatch-bg:${colors.background};--swatch-text:${colors.foreground};--swatch-accent:${colors.cursor};--swatch-warn:${colors.yellow}`,
-          onPointerenter: () => previewTheme(id),
-          onPointerleave: () => previewTheme(null),
-          onFocus: () => previewTheme(id),
-          onBlur: () => previewTheme(null),
-          onClick: () => {
-            chooseTheme(id);
-            for (const [index, swatch] of swatches.entries()) swatch.setAttribute('aria-pressed', String(THEMES[index] === id));
-          },
-        },
-        h('span', { className: 'swatch-preview' }, h('span', { className: 'swatch-line' }), h('span', { className: 'swatch-line short' })),
-        h('span', {}, t(themeNames[id])),
-      );
-    });
-    const fontSize = h('input', {
-      type: 'number',
-      min: '9',
-      max: '24',
-      value: String(settings.fontSize),
-      onChange: () => {
-        const size = Math.min(24, Math.max(9, Math.round(Number(fontSize.value)) || 14));
-        fontSize.value = String(size);
-        void update({ fontSize: size });
-      },
-    });
-    const claudePath = h('input', {
-      type: 'text',
-      value: settings.claudePath,
-      spellcheck: false,
-      onChange: () => void update({ claudePath: claudePath.value.trim() }),
-    });
-    const checked = h('span', { className: 'dim', role: 'status' });
-    const check = async () => {
-      checked.textContent = t('update.checking');
-      const { status, version: found, error } = await window.lora.checkForUpdates();
-      const text = {
-        available: () => t('update.available', { version: found ?? '' }),
-        current: () => t('update.current'),
-        unsupported: () => t('update.unsupported'),
-        failed: () => t('error.update', { reason: error ?? '' }),
-      };
-      checked.textContent = status in text ? text[status as keyof typeof text]() : '';
-    };
-    return [
-      h('label', { className: 'field' }, h('span', {}, t('settings.language')), language),
-      h('div', { className: 'field' }, h('span', {}, t('theme.label')), h('div', { className: 'theme-swatches' }, ...swatches), h('small', {}, t('theme.hint'))),
-      toggle('remoteControl', t('settings.remoteControl'), t('settings.remoteControlHint')),
-      toggle('codeMode', t('settings.codeMode'), t('settings.codeModeHint')),
-      toggle('notifications', t('settings.notifications'), t('settings.notificationsHint')),
-      h('label', { className: 'field' }, h('span', {}, t('settings.fontSize')), fontSize),
-      h(
-        'div',
-        { className: 'field' },
-        h('span', {}, t('settings.claudePath')),
-        h(
-          'div',
-          { className: 'with-button' },
-          claudePath,
-          h(
-            'button',
-            {
-              type: 'button',
-              onClick: async () => {
-                const picked = await window.lora.pickClaude();
-                if (!picked) return;
-                claudePath.value = picked;
-                await update({ claudePath: picked });
-              },
-            },
-            t('common.browse'),
-          ),
-        ),
-        h('small', {}, t('settings.claudePathHint')),
-      ),
-      h(
-        'div',
-        { className: 'field' },
-        h('span', {}, t('settings.accounts')),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'fit',
-            onClick: async () => toast(t('settings.rescanResult', { count: await window.lora.rescanAccounts() })),
-          },
-          t('settings.rescan'),
-        ),
-      ),
-      toggle('updateChecks', t('settings.updateChecks'), t('settings.updateChecksHint')),
-      h('div', { className: 'with-button check' }, h('button', { type: 'button', className: 'fit', onClick: () => void check() }, t('settings.checkNow')), checked),
-      h('p', { className: 'dim' }, t('settings.about', { version })),
-      actions(
-        h('button', { type: 'button', className: 'link', onClick: () => close('news') }, t('settings.whatsNew')),
-        h('span', { className: 'spacer' }),
-        h('button', { type: 'button', className: 'primary', onClick: () => close(null) }, t('common.close'))),
-    ];
-  });
-  if (reopen === 'news') await whatsNewDialog();
-  else if (reopen) await settingsDialog();
 }

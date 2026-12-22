@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import { BrowserWindow, screen } from 'electron';
-import { frameColors } from '../shared/themes';
-import type { ThemeId } from '../shared/types';
+import type { FrameColors } from '../shared/themes';
 import { JsonStore } from './util/json-store';
 
 export const TITLE_BAR_HEIGHT = 38;
@@ -41,8 +40,7 @@ export function setMiniMode(window: BrowserWindow, on: boolean): void {
   if (saved!.maximized) window.maximize();
 }
 
-export function createWindow(storePath: string, theme: ThemeId): BrowserWindow {
-  const { background: BACKGROUND, symbols: FOREGROUND } = frameColors[theme] ?? frameColors.night;
+export function createWindow(storePath: string, { background, symbols }: FrameColors): BrowserWindow {
   const store = new JsonStore<Saved>(storePath, { bounds: null, maximized: false });
   const { bounds, maximized } = store.get();
   const window = new BrowserWindow({
@@ -52,10 +50,10 @@ export function createWindow(storePath: string, theme: ThemeId): BrowserWindow {
     minWidth: MIN_SIZE.width,
     minHeight: MIN_SIZE.height,
     title: 'Lora Harness',
-    backgroundColor: BACKGROUND,
+    backgroundColor: background,
     show: false,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: BACKGROUND, symbolColor: FOREGROUND, height: TITLE_BAR_HEIGHT - 1 },
+    titleBarOverlay: { color: background, symbolColor: symbols, height: TITLE_BAR_HEIGHT - 1 },
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,

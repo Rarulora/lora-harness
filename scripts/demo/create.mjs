@@ -12,7 +12,7 @@ const write = (path, content) => {
 };
 
 /** Returns the paths and the environment to start the app with. */
-export function createDemo(root, { language = 'en' } = {}) {
+export function createDemo(root, { language = 'en', settings = {} } = {}) {
   const home = join(root, 'home');
   const userData = join(root, 'user-data');
   const now = Date.now();
@@ -72,7 +72,7 @@ export function createDemo(root, { language = 'en' } = {}) {
   mkdirSync(bin, { recursive: true });
   for (const name of ['fake-claude.mjs', 'scenes.mjs']) copyFileSync(join(here, name), join(bin, name));
   write(join(bin, 'claude.cmd'), '@node "%~dp0fake-claude.mjs" %*\r\n');
-  write(join(userData, 'settings.json'), JSON.stringify({ language, claudePath: join(bin, 'claude.cmd'), notifications: false }));
+  write(join(userData, 'settings.json'), JSON.stringify({ language, claudePath: join(bin, 'claude.cmd'), notifications: false, welcomed: true, ...settings }));
 
   const env = { ...process.env, USERPROFILE: home, HOME: home };
   delete env.CLAUDE_CONFIG_DIR;

@@ -9,12 +9,15 @@ const HOOK_EVENTS = ['UserPromptSubmit', 'PermissionRequest', 'Notification', 'S
 
 /**
  * Settings passed to one session with --settings. Claude Code merges the hooks with the user's own,
- * so nothing in the user's settings files is touched.
+ * so nothing in the user's settings files is touched. With `ask` the session belongs to a team, and the heavy commands
+ * are always asked about.
  */
-export function buildSessionSettings(baseUrl: string, tabId: string, userStatusLine: UserStatusLine | null): object {
+export function buildSessionSettings(baseUrl: string, tabId: string, userStatusLine: UserStatusLine | null, ask: string[] = []): object {
+  const before = ask.length ? { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [{ type: 'http', url: `${baseUrl}/guard/${tabId}`, timeout: 5 }] }] } : {};
   const hook = { type: 'http', url: `${baseUrl}/hook/${tabId}`, timeout: 5 };
   return {
-    hooks: Object.fromEntries(HOOK_EVENTS.map((event) => [event, [{ hooks: [hook] }]])),
+    hooks: { ...Object.fromEntries(HOOK_EVENTS.map((event) => [event, [{ hooks: [hook] }]])), ...before },
+    ...(ask.length > 0 && { permissions: { ask } }),
     // curl.exe is part of Windows. This exact line works in both Git Bash and PowerShell, whichever Claude Code uses.
     statusLine: {
       type: 'command',

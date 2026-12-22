@@ -1,7 +1,7 @@
-import type { OpenTabRequest } from '../shared/types';
+import type { OpenTabRequest, SessionView } from '../shared/types';
 import { addAccountDialog, confirmDialog, confirmOpenLive, newSessionDialog, promptDialog } from './dialogs';
 import { type Placement, activeTab, place, removeTab, replaceTab, selectTab } from './layout';
-import { type UiTab, findAccount, findSession, render, sessionTitle, store, t, tabTitle } from './store';
+import { type UiTab, changeSettings, findAccount, findSession, render, sessionTitle, store, t, tabTitle } from './store';
 import { TerminalView } from './terminal-view';
 import { toast } from './toast';
 
@@ -15,7 +15,12 @@ export function focusTerminal(): void {
   setTimeout(() => views.get(activeTab(store.layout) ?? '')?.focus());
 }
 
+/** A terminal comes to the front, so whatever covers the terminals goes away. */
+export const onTerminal = new Set<() => void>();
+const uncover = () => onTerminal.forEach((run) => run());
+
 export function showTab(tabId: string, placement: Placement = 'tab'): void {
+  uncover();
   store.layout = place(store.layout, tabId, placement);
   focusTerminal();
 }
@@ -27,15 +32,7 @@ function measure(view: TerminalView, tabId: string): { cols: number; rows: numbe
   return body?.clientWidth ? view.attach(body) : { cols: 120, rows: 30 };
 }
 
-async function launch(
-  request: Pick<OpenTabRequest, 'accountId' | 'kind' | 'sessionId' | 'cwd'>,
-  { placement = 'tab', reuse }: { placement?: Placement; reuse?: UiTab } = {},
-): Promise<void> {
-  const tabId = crypto.randomUUID();
-  const { accountId, kind, sessionId } = request;
-  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, restored: false, cwd: request.cwd };
-  const before = store.layout;
-  store.tabs.set(tabId, tab);
+function addView(tabId: string): void {
   views.set(
     tabId,
     new TerminalView(tabId, () => {
@@ -44,6 +41,19 @@ async function launch(
       render();
     }),
   );
+}
+
+async function launch(
+  request: Pick<OpenTabRequest, 'accountId' | 'kind' | 'sessionId' | 'cwd'>,
+  { placement = 'tab', reuse }: { placement?: Placement; reuse?: UiTab } = {},
+): Promise<void> {
+  uncover();
+  const tabId = crypto.randomUUID();
+  const { accountId, kind, sessionId } = request;
+  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, restored: false, cwd: request.cwd };
+  const before = store.layout;
+  store.tabs.set(tabId, tab);
+  addView(tabId);
   if (reuse) {
     store.layout = replaceTab(store.layout, reuse.id, tabId);
     dropTab(reuse.id);
@@ -78,6 +88,7 @@ export async function openSession(key: string, placement: Placement = 'tab'): Pr
   const session = findSession(key);
   if (!session) return;
   if (session.tabId && store.tabs.has(session.tabId)) return showTab(session.tabId, placement);
+  if (session.tabId) return adopt(session, session.tabId, placement);
   const opening = [...store.tabs.values()].find((tab) => tab.sessionKey === key);
   if (opening && !opening.exited) return showTab(opening.id, placement);
   if (session.live && !(await confirmOpenLive(session))) return;
@@ -86,6 +97,31 @@ export async function openSession(key: string, placement: Placement = 'tab'): Pr
     { accountId: session.accountId, kind: 'session', sessionId: session.id },
     { placement, ...(opening && { reuse: opening }) },
   );
+}
+
+/** The session runs without a terminal in this window, for an orchestra. It gets one that shows what it has written so far. */
+async function adopt(session: SessionView, tabId: string, placement: Placement): Promise<void> {
+  uncover();
+  const { key, accountId, cwd } = session;
+  // A tab from an earlier run may still stand for it.
+  const old = [...store.tabs.values()].find((tab) => tab.sessionKey === key);
+  store.tabs.set(tabId, { id: tabId, accountId, kind: 'session', sessionKey: key, exited: false, restored: false, cwd });
+  addView(tabId);
+  if (old) {
+    store.layout = replaceTab(store.layout, old.id, tabId);
+    dropTab(old.id);
+  }
+  store.layout = place(store.layout, tabId, placement);
+  focusTerminal();
+  await new Promise(requestAnimationFrame);
+  const view = views.get(tabId);
+  if (!view) return;
+  const { cols, rows } = measure(view, tabId);
+  const written = await window.lora.adoptTab(tabId, cols, rows);
+  if (written !== null) return view.write(written);
+  store.layout = removeTab(store.layout, tabId);
+  dropTab(tabId);
+  render();
 }
 
 export interface NewSessionOptions {
@@ -97,11 +133,34 @@ export interface NewSessionOptions {
 export async function newSession({ accountId, cwd, placement = 'tab' }: NewSessionOptions = {}): Promise<void> {
   if (!store.app.accounts.length) return addAccount();
   const current = focusedTab();
-  const folder = cwd ?? findSession(current?.sessionKey ?? null)?.cwd;
+  const folder = cwd ?? findSession(current?.sessionKey ?? null)?.project;
   const choice = await newSessionDialog({ accountId: accountId ?? current?.accountId, cwd: folder });
   if (!choice) return;
   if (findAccount(choice.accountId)?.signedIn === false) return signIn(choice.accountId);
-  await launch({ accountId: choice.accountId, kind: 'session', cwd: choice.cwd }, { placement });
+  let { cwd: start } = choice;
+  if (choice.branch) {
+    toast(t('worktree.making'));
+    const made = await window.lora.addWorktree(start, choice.branch);
+    if (!made.ok) return toast(worktreeProblem(made.reason));
+    start = made.cwd;
+  }
+  await launch({ accountId: choice.accountId, kind: 'session', cwd: start }, { placement });
+}
+
+function worktreeProblem(reason: string): string {
+  if (reason === 'git-missing' || reason === 'not-repo') return t(`error.${reason}`);
+  if (reason === 'branch-name') return t('worktree.badName');
+  if (reason === 'open') return t('worktree.open');
+  return t('worktree.failed', { reason });
+}
+
+/** Removes the folder of a worktree. Its branch and the conversations stay. */
+export async function removeWorktree(key: string): Promise<void> {
+  const session = findSession(key);
+  if (!session) return;
+  if (!(await confirmDialog(t('worktree.removeTitle'), t('worktree.removeBody', { folder: session.cwd }), t('worktree.removeConfirm')))) return;
+  const reason = await window.lora.removeWorktree(key);
+  toast(reason === null ? t('worktree.removed') : worktreeProblem(reason));
 }
 
 export const signIn = (accountId: string): Promise<void> => launch({ accountId, kind: 'login' });
@@ -141,9 +200,31 @@ export function dropMissingTabs(): void {
 }
 
 export function setCodeMode(codeMode: boolean): void {
-  store.app.settings = { ...store.app.settings, codeMode };
-  render();
-  void window.lora.updateSettings({ codeMode });
+  void changeSettings({ codeMode });
+}
+
+/** The sessions of closed tabs, the last one at the end. */
+const closed: string[] = [];
+const MAX_CLOSED = 20;
+
+export const canReopen = (): boolean => closed.some((key) => findSession(key));
+
+export async function reopenTab(): Promise<void> {
+  for (let key = closed.pop(); key !== undefined; key = closed.pop()) {
+    if (findSession(key) && ![...store.tabs.values()].some((tab) => tab.sessionKey === key)) return openSession(key);
+  }
+  toast(t('tab.nothingClosed'));
+}
+
+/** Out of the list, with a way back for a slip of the mouse. */
+export async function setArchived(key: string, archived: boolean): Promise<void> {
+  await window.lora.setArchived(key, archived);
+  if (archived) toast(t('session.archivedToast', { title: sessionTitle(findSession(key)) }), { label: t('common.undo'), run: () => void window.lora.setArchived(key, false) });
+}
+
+export async function planContinue(tabId: string, on: boolean): Promise<void> {
+  // The limit has reset in the meantime, so there is nothing to wait for.
+  if (!(await window.lora.planContinue(tabId, on))) toast(t('continue.notNeeded'));
 }
 
 function dropTab(tabId: string): void {
@@ -159,6 +240,10 @@ export async function closeTab(tabId: string): Promise<void> {
     const title = tabTitle(tab);
     const sure = await confirmDialog(t('tab.closeRunningTitle'), t('tab.closeRunningBody', { title }), t('tab.closeRunningConfirm'));
     if (!sure) return;
+  }
+  if (tab.sessionKey) {
+    closed.push(tab.sessionKey);
+    if (closed.length > MAX_CLOSED) closed.shift();
   }
   store.layout = removeTab(store.layout, tabId);
   dropTab(tabId);

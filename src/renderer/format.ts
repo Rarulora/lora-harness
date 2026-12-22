@@ -34,13 +34,13 @@ export function fileSize(bytes: number, language: Language): string {
   return numbers(language, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: value < 10 ? 1 : 0 }).format(value);
 }
 
-/** "5m", "3h", "2d", then a date. */
+/** "5m", "3h", "2d", then a date. The shortest Turkish units are single letters that mean something else, so it writes "5 dk". */
 export function ago(time: number, now: number, language: Language): string {
   if (!time) return '';
   const elapsed = Math.max(0, now - time);
   if (elapsed < MINUTE) return t('time.now');
   const unit = (value: number, name: 'minute' | 'hour' | 'day') =>
-    numbers(language, { style: 'unit', unit: name, unitDisplay: 'narrow' }).format(Math.floor(value));
+    numbers(language, { style: 'unit', unit: name, unitDisplay: language === 'tr' ? 'short' : 'narrow' }).format(Math.floor(value)).replace(/\.$/, '');
   if (elapsed < HOUR) return unit(elapsed / MINUTE, 'minute');
   if (elapsed < DAY) return unit(elapsed / HOUR, 'hour');
   if (elapsed < 7 * DAY) return unit(elapsed / DAY, 'day');

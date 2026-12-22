@@ -113,4 +113,4 @@ function draw(): void {
   );
 }
 
-export const mountInbox = (): void => onRender(draw);
+export const mountInbox = (): void => void onRender(draw);

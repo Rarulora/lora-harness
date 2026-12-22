@@ -23,7 +23,8 @@ async function launch(): Promise<void> {
 
 test.beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'lora-e2e-'));
-  demo = createDemo(root);
+  // The tests read the accounts and the Code Mode switch in the sidebar, where they are hidden at first.
+  demo = createDemo(root, { settings: { sidebarParts: ['accounts', 'codeMode', 'pinned', 'folders'].map((id) => ({ id, visible: true })) } });
   await launch();
 });
 

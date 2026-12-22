@@ -9,12 +9,12 @@ export interface MenuItem {
 
 let close: (() => void) | null = null;
 
-/** A small menu at a point of the window. Null draws a separator. */
-export function openMenu(x: number, y: number, items: (MenuItem | null)[]): void {
+/** A small menu at a point of the window, or ending there when it goes `above`. Null draws a separator. */
+export function openMenu(x: number, y: number, items: (MenuItem | null)[], { head, above = false }: { head?: HTMLElement; above?: boolean } = {}): void {
   close?.();
   const before = document.activeElement as HTMLElement | null;
   const buttons: HTMLButtonElement[] = [];
-  const menu = h('div', { className: 'menu', role: 'menu' });
+  const menu = h('div', { className: 'menu', role: 'menu' }, head);
   for (const item of items) {
     if (!item) {
       menu.append(h('hr'));
@@ -63,8 +63,9 @@ export function openMenu(x: number, y: number, items: (MenuItem | null)[]): void
   window.addEventListener('blur', onBlur);
 
   document.body.append(menu);
-  const { width, height } = menu.getBoundingClientRect();
+  // Not the box on the screen, which is smaller while the menu grows.
+  const { offsetWidth: width, offsetHeight: height } = menu;
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - height - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(above ? y - height : y, innerHeight - height - 4))}px`;
   buttons[0]?.focus();
 }

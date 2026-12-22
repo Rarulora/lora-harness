@@ -1,11 +1,12 @@
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parentPort, workerData } from 'node:worker_threads';
 import { fold } from '../../shared/text';
 import type { SearchHit } from '../../shared/types';
-import { eachLimited, isRecord, readJson } from '../util/fs';
+import { eachLimited, endsWithNewline, isRecord, readJson } from '../util/fs';
+import { ActivityIndex } from './activity';
 import { locate, queryWords, searchableText, snippetAt } from './search-text';
 import type { SearchFile, SearchRequest, SearchResponse } from './search';
 
@@ -15,6 +16,7 @@ import type { SearchFile, SearchRequest, SearchResponse } from './search';
  */
 const { directory } = workerData as { directory: string };
 const statePath = join(directory, 'state.json');
+const activity = new ActivityIndex(join(directory, 'activity.json'));
 const MAX_HITS = 200;
 /** Characters. Conversations beyond this are read from the disk for every search. */
 const MAX_CACHED = 48 * 1024 * 1024;
@@ -50,18 +52,6 @@ async function foldedText(key: string): Promise<string> {
     cachedLength += folded.length;
   }
   return folded;
-}
-
-/** False while Claude Code is in the middle of writing the last line. */
-async function endsWithNewline(path: string, size: number): Promise<boolean> {
-  const file = await open(path, 'r');
-  try {
-    const last = Buffer.alloc(1);
-    await file.read(last, 0, 1, size - 1);
-    return last[0] === 0x0a;
-  } finally {
-    await file.close();
-  }
 }
 
 async function updateFile({ key, path, size, modifiedAt }: SearchFile): Promise<boolean> {
@@ -169,7 +159,7 @@ parentPort!.on('message', (request: SearchRequest) => {
       scheduleUpdate();
       return;
     }
-    const response: SearchResponse = { id: request.id, hits: await search(request.id, request.query) };
-    parentPort!.postMessage(response);
+    const answer = request.type === 'activity' ? { activity: await activity.look(files) } : { hits: await search(request.id, request.query) };
+    parentPort!.postMessage({ id: request.id, ...answer } satisfies SearchResponse);
   });
 });

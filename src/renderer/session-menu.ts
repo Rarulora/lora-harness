@@ -1,14 +1,32 @@
-import { closeTab, deleteSession, focusTerminal, handoffSession, newSession, openSession, renameSession, resumeTab, showTab } from './actions';
+import {
+  canReopen,
+  closeTab,
+  deleteSession,
+  focusTerminal,
+  handoffSession,
+  newSession,
+  openSession,
+  removeWorktree,
+  renameSession,
+  reopenTab,
+  resumeTab,
+  setArchived,
+  showTab,
+} from './actions';
+import { exportSession } from './export';
 import { hidePane, paneTabs, toggleZoom, visibleTabs } from './layout';
 import type { MenuItem } from './menu';
 import type { SessionView } from '../shared/types';
 import { findSession, store, t } from './store';
 
-const common = ({ key, pinned, archived }: SessionView): MenuItem[] => [
+const common = ({ key, pinned, archived, worktree, live }: SessionView): MenuItem[] => [
   { label: t('session.rename'), run: () => void renameSession(key) },
   { label: t(pinned ? 'session.unpin' : 'session.pin'), run: () => void window.lora.setPinned(key, !pinned) },
-  { label: t(archived ? 'session.unarchive' : 'session.archive'), run: () => void window.lora.setArchived(key, !archived) },
+  { label: t(archived ? 'session.unarchive' : 'session.archive'), run: () => void setArchived(key, !archived) },
   { label: t('session.openFolder'), run: () => void window.lora.openFolder(key) },
+  { label: t('export.save'), run: () => void exportSession(key, 'file') },
+  { label: t('export.copy'), run: () => void exportSession(key, 'clipboard') },
+  ...(worktree ? [{ label: t('worktree.remove'), disabled: live, run: () => void removeWorktree(key) }] : []),
 ];
 
 /** "Continue in …" for every other account that is signed in, with a separator after them. */
@@ -58,6 +76,7 @@ export function tabMenu(tabId: string): (MenuItem | null)[] {
     { label: t('pane.newBelow'), disabled: !panes.includes(tabId), run: beside('bottom') },
     null,
     ...(session ? [...common(session), null, ...handoffs(session)] : []),
+    { label: t('cmd.reopenTab'), disabled: !canReopen(), run: () => void reopenTab() },
     { label: t('tab.close'), run: () => void closeTab(tabId) },
   ];
 }

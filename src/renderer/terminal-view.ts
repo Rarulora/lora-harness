@@ -4,12 +4,11 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
-import type { ThemeId } from '../shared/types';
 import { h } from './dom';
 import { MediaLinks } from './media-links';
 import { hidePreview } from './media-preview';
 import { store, t } from './store';
-import { findColors, minimumContrast, terminalThemes } from './terminal-themes';
+import { type Look, lookOf } from './terminal-themes';
 
 
 const openLink = (_event: MouseEvent, url: string) => window.lora.openExternal(url);
@@ -39,11 +38,11 @@ export class TerminalView {
   private readonly search = new SearchAddon();
   private findBar: { bar: HTMLElement; input: HTMLInputElement; count: HTMLElement } | null = null;
   private static readonly all = new Set<TerminalView>();
-  private static theme: ThemeId = 'night';
+  private static look: Look = lookOf('night', []);
 
-  static setTheme(id: ThemeId): void {
-    TerminalView.theme = id;
-    for (const view of TerminalView.all) view.applyTheme();
+  static setLook(look: Look): void {
+    TerminalView.look = look;
+    for (const view of TerminalView.all) view.applyLook();
   }
 
   constructor(
@@ -52,8 +51,8 @@ export class TerminalView {
   ) {
     this.terminal = new Terminal({
       allowProposedApi: true,
-      theme: terminalThemes[TerminalView.theme],
-      minimumContrastRatio: minimumContrast[TerminalView.theme],
+      theme: TerminalView.look.terminal,
+      minimumContrastRatio: TerminalView.look.minimumContrast,
       fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace',
       fontSize: store.app.settings.fontSize,
       lineHeight: 1.15,
@@ -200,7 +199,7 @@ export class TerminalView {
       count.textContent = '';
       return;
     }
-    const { match, active } = findColors[TerminalView.theme];
+    const { match, active } = TerminalView.look.find;
     const decorations = { matchBackground: match, matchOverviewRuler: match, activeMatchBackground: active, activeMatchColorOverviewRuler: active };
     const options = { decorations, incremental: incremental && direction === 1 };
     const hit = direction === 1 ? this.search.findNext(input.value, options) : this.search.findPrevious(input.value, options);
@@ -215,9 +214,9 @@ export class TerminalView {
     this.focus();
   }
 
-  private applyTheme(): void {
-    this.terminal.options.theme = terminalThemes[TerminalView.theme];
-    this.terminal.options.minimumContrastRatio = minimumContrast[TerminalView.theme];
+  private applyLook(): void {
+    this.terminal.options.theme = TerminalView.look.terminal;
+    this.terminal.options.minimumContrastRatio = TerminalView.look.minimumContrast;
     if (this.findBar && !this.findBar.bar.hidden) this.find(1, true);
   }
 

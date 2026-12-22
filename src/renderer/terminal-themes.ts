@@ -1,5 +1,6 @@
 import type { ITheme } from '@xterm/xterm';
-import type { ThemeId } from '../shared/types';
+import { buildTheme } from '../shared/themes';
+import type { BuiltInTheme, OwnTheme, ThemeId } from '../shared/types';
 
 const night: ITheme = {
   background: '#0f1213',
@@ -97,15 +98,44 @@ const warm: ITheme = {
   brightWhite: '#fbf3ea',
 };
 
-export const terminalThemes: Record<ThemeId, ITheme> = { night, light, contrast, warm };
+const terminalThemes: Record<BuiltInTheme, ITheme> = { night, light, contrast, warm };
 
 /** Claude Code paints with colors meant for a dark terminal. On a light one xterm brightens them until they can be read. */
-export const minimumContrast: Record<ThemeId, number> = { night: 1, light: 4.5, contrast: 4.5, warm: 1 };
+const minimumContrast: Record<BuiltInTheme, number> = { night: 1, light: 4.5, contrast: 4.5, warm: 1 };
+
+interface FindColors {
+  match: string;
+  active: string;
+}
+
+/** Everything a theme changes outside the style sheet of the page. */
+export interface Look {
+  id: ThemeId;
+  tone: 'dark' | 'light';
+  terminal: ITheme;
+  minimumContrast: number;
+  find: FindColors;
+  /** The colors of the page, for a theme the style sheet does not know. */
+  css: string;
+}
 
 /** Marks for the matches of "find in terminal". The search addon needs #RRGGBB. */
-export const findColors: Record<ThemeId, { match: string; active: string }> = {
+const findColors: Record<BuiltInTheme, FindColors> = {
   night: { match: '#4a4020', active: '#2f6b5e' },
   light: { match: '#f3dd9a', active: '#9fd6c7' },
   contrast: { match: '#5c4a00', active: '#00664f' },
   warm: { match: '#5a3f1c', active: '#7a4a22' },
 };
+
+/** How a theme looks. An own theme that is gone, for example after its settings were lost, looks like the first one. */
+export function lookOf(id: ThemeId, ownThemes: OwnTheme[]): Look {
+  const own = ownThemes.find((theme) => theme.id === id);
+  if (own) {
+    const { vars, terminal, find } = buildTheme(own);
+    const colors = Object.entries(vars).map(([name, value]) => `--${name}:${value};`);
+    const css = `:root[data-theme='${own.id}'] { color-scheme: ${own.tone}; ${colors.join('')} }`;
+    return { id, tone: own.tone, terminal, minimumContrast: own.tone === 'light' ? 4.5 : 1, find, css };
+  }
+  const known = id in terminalThemes ? (id as BuiltInTheme) : 'night';
+  return { id: known, tone: known === 'light' ? 'light' : 'dark', terminal: terminalThemes[known], minimumContrast: minimumContrast[known], find: findColors[known], css: '' };
+}

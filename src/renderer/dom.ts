@@ -1,3 +1,5 @@
+import { motion, slideParts } from './motion';
+
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, unknown>;
 
@@ -22,6 +24,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   return element;
 }
 
+/** The same for the parts of a drawing. */
+export function svg(tag: string, attributes: Record<string, string | number> = {}, ...children: Node[]): SVGElement {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
+  element.append(...children);
+  return element;
+}
+
 /** One child of a list that is drawn again and again. `sign` holds everything its look depends on. */
 export interface Part {
   key: string;
@@ -33,16 +43,25 @@ const drawn = new WeakMap<HTMLElement, Map<string, { sign: string; element: HTML
 
 /**
  * Makes `parts` the children of `parent` and builds only those that changed. The others stay the same elements,
- * so a click, the focus, a tooltip or an animation on them is not cut off by an update somewhere else.
+ * so a click, the focus, a tooltip or an animation on them is not cut off by an update somewhere else. In a list that
+ * is `sliding` the parts glide to their new places when the order changes.
  */
-export function drawParts(parent: HTMLElement, parts: Part[]): void {
+export function drawParts(parent: HTMLElement, parts: Part[], sliding = false): void {
   const before = drawn.get(parent);
   const after = new Map<string, { sign: string; element: HTMLElement }>();
   const active = parent.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
   for (const { key, sign, build } of parts) {
     const known = before?.get(key);
-    after.set(key, known?.sign === sign ? known : { sign, element: build() });
+    if (known?.sign === sign) {
+      after.set(key, known);
+      continue;
+    }
+    const element = build();
+    // Endless animations count from the start of the page, so one goes on where it was when its element is built again.
+    element.style.setProperty('--phase', `-${Math.round(performance.now())}ms`);
+    after.set(key, { sign, element });
   }
+  const slide = sliding && before && motion() === 'showy' ? slideParts(before, after) : null;
   drawn.set(parent, after);
 
   for (const [key, { element }] of before ?? []) if (after.get(key)?.element !== element) element.remove();
@@ -51,6 +70,7 @@ export function drawParts(parent: HTMLElement, parts: Part[]): void {
     if (element === next) next = next.nextElementSibling;
     else parent.insertBefore(element, next);
   }
+  slide?.();
   // Moving an element takes the focus away from it. One that was built again gets it from the one it replaced.
   if (!active || active === document.activeElement) return;
   const { focus } = active.dataset;

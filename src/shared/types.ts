@@ -52,7 +52,28 @@ export interface Approval {
   at: number;
 }
 
-export type ThemeId = 'night' | 'light' | 'contrast' | 'warm';
+export type BuiltInTheme = 'night' | 'light' | 'contrast' | 'warm';
+export type ThemeId = BuiltInTheme | `own-${string}`;
+
+/** A theme the user has made. All its colors are worked out from these. */
+export interface OwnTheme {
+  id: `own-${string}`;
+  name: string;
+  tone: 'dark' | 'light';
+  /** 0-100, the darkest to the lightest ground of its tone. */
+  depth: number;
+  /** 0-360, the color of the ground. */
+  hue: number;
+  /** 0-100, how much of that color the ground has. */
+  tint: number;
+  accentHue: number;
+  accentTint: number;
+  /** 0-100, how far the text stands out. */
+  contrast: number;
+}
+
+/** "theme" is the color the theme comes with. */
+export type AccentId = 'theme' | 'mint' | 'blue' | 'amber' | 'violet' | 'coral' | 'green';
 
 /** One stretch of time in which a session did the same thing. "done" means open and idle. */
 export interface TimelineSpan {
@@ -60,6 +81,20 @@ export interface TimelineSpan {
   status: SessionStatus;
   from: number;
   to: number;
+}
+
+/** How many messages the user wrote on one day in one project. */
+export interface ActivityCount {
+  /** Local date, as YYYY-MM-DD. */
+  day: string;
+  project: string;
+  count: number;
+}
+
+export interface ActivityView {
+  counts: ActivityCount[];
+  /** Conversations that are still being read. */
+  pending: number;
 }
 
 export type HandoffResult = { ok: true; sessionId: string } | { ok: false; error: 'session-missing' | 'account-missing' | 'session-live' | 'copy-failed' };
@@ -71,6 +106,12 @@ export interface SessionView {
   accountId: string;
   title: string;
   cwd: string;
+  /** The folder it is listed under: the repository a worktree belongs to, otherwise `cwd`. */
+  project: string;
+  /** `cwd` is a worktree that this app has made. */
+  worktree: boolean;
+  /** When it goes on by itself because its limit has reset, or null. */
+  continuesAt: number | null;
   branch: string | null;
   lastActivity: number;
   status: SessionStatus;
@@ -101,7 +142,57 @@ export interface Settings {
   /** Empty means "find it automatically". */
   claudePath: string;
   theme: ThemeId;
+  accent: AccentId;
+  ownThemes: OwnTheme[];
+  /** "calm" has only short transitions, "showy" also light and movement. */
+  motion: 'showy' | 'calm';
+  /** The light that walks behind the home screen. Only with showy motion. */
+  homeScene: boolean;
+  /** The light and the pulse of sessions that are working. Only with showy motion. */
+  workLight: boolean;
+  density: 'compact' | 'normal' | 'roomy';
+  /** The font around the terminals. */
+  uiFont: 'mono' | 'system';
+  sidebar: 'left' | 'right';
+  sidebarHidden: boolean;
+  statusBar: boolean;
+  /** The parts in the order they are shown. */
+  sidebarParts: PartChoice[];
+  railParts: PartChoice[];
+  /** Only the shortcuts the user has changed, by command. Empty means "none". */
+  shortcuts: Record<string, string>;
+  /** Brings the window up from anywhere in Windows. Empty means "none". */
+  globalShortcut: string;
+  /** Closing the window keeps the sessions running in the notification area. */
+  closeToTray: boolean;
+  /** Typed into a session when its limit has reset. Empty means the standard words. */
+  continueMessage: string;
+  /** The guide of the first start has been seen. */
+  welcomed: boolean;
 }
+
+export interface PartChoice {
+  id: string;
+  visible: boolean;
+}
+
+export type GitError = 'git-missing' | 'not-repo' | 'git-failed';
+
+export interface ChangedFile {
+  /** From the root of the repository, with forward slashes. */
+  path: string;
+  /** Where a renamed file was before. */
+  from: string | null;
+  kind: 'added' | 'changed' | 'deleted' | 'renamed' | 'untracked' | 'conflict';
+  /** Null for binary files and for new ones that git does not know yet. */
+  added: number | null;
+  removed: number | null;
+}
+
+export type ChangesResult = { ok: true; branch: string | null; files: ChangedFile[]; total: number } | { ok: false; error: GitError };
+export type DiffResult = { ok: true; text: string; cut: boolean; binary: boolean } | { ok: false; error: GitError };
+export type WorktreeResult = { ok: true; cwd: string } | { ok: false; reason: string };
+export type ExportResult = 'saved' | 'copied' | 'cancelled' | 'failed';
 
 export interface UpdateView {
   status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'installing' | 'failed' | 'unsupported';
@@ -122,6 +213,8 @@ export interface AppState {
   update: UpdateView;
   /** Set on the first start after an update: the version the user had before. */
   updatedFrom: string | null;
+  /** Nothing was set up on this computer yet, so the guide opens. */
+  firstRun: boolean;
 }
 
 export type TabKind = 'session' | 'login';

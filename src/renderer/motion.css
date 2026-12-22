@@ -1,0 +1,688 @@
+/*
+ * Movement. "showy" has light and springs, "calm" only short transitions, "none" nothing at all.
+ * What never ends runs only for sessions that are working, and only moves layers, which costs little.
+ */
+
+:root {
+  --spring: cubic-bezier(0.3, 1.4, 0.5, 1);
+  --glide: cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.mark.running::before,
+.inbox-dot {
+  animation-delay: var(--phase, 0s);
+}
+
+:root[data-motion='none'] :is(.mark.running, .mark.running::before, .inbox-dot, .tower-card) {
+  animation: none;
+  transition: none;
+}
+
+/* Colors do not jump when the pointer comes and goes. */
+:root:is([data-motion='showy'], [data-motion='calm']) :is(button, .session, .tab, .home-card, .switch) {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--glide);
+}
+
+/* ---- things that open ---- */
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.95);
+  }
+}
+
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.94);
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+}
+
+:root:is([data-motion='showy'], [data-motion='calm']) :is(dialog[open], .menu, .inbox, .toast, .tower, .diff, .media-preview) {
+  animation: appear 130ms ease-out;
+}
+
+:root:is([data-motion='showy'], [data-motion='calm']) dialog[open]::backdrop {
+  animation: appear 180ms ease-out;
+}
+
+:root[data-motion='showy'] dialog[open] {
+  animation: rise 320ms var(--spring);
+}
+
+:root[data-motion='showy'] :is(.menu, .inbox) {
+  transform-origin: top left;
+  animation: unfold 220ms var(--spring);
+}
+
+:root[data-motion='showy'] .toast {
+  animation: arrive 360ms var(--spring);
+}
+
+:root[data-motion='showy'] .settings-page > * {
+  animation: appear 220ms ease-out;
+}
+
+/* ---- buttons and tabs ---- */
+
+:root[data-motion='showy'] :is(.button, .new-session, dialog button, .rail-button):active {
+  transform: scale(0.96);
+}
+
+:root[data-motion='showy'] .rail-button .icon {
+  transition: transform 260ms var(--spring);
+}
+
+:root[data-motion='showy'] .rail-button:hover .icon {
+  transform: translateY(-1px) scale(1.16);
+}
+
+:root[data-motion='showy'] .rail-count {
+  animation: unfold 380ms var(--spring);
+}
+
+:root[data-motion='showy'] :is(.new-session, .home header .primary) {
+  position: relative;
+  overflow: hidden;
+}
+
+:root[data-motion='showy'] :is(.new-session, .home header .primary)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 38%, rgb(255 255 255 / 45%) 50%, transparent 62%);
+  transform: translateX(-100%);
+}
+
+:root[data-motion='showy'] :is(.new-session, .home header .primary):hover::after {
+  transform: translateX(100%);
+  transition: transform 620ms ease-out;
+}
+
+/* The line above the active tab glides from one to the next. */
+.tabs {
+  position: relative;
+}
+
+.tab.active {
+  anchor-name: --active-tab;
+}
+
+:root:is([data-motion='showy'], [data-motion='calm']) .tab.active {
+  box-shadow: none;
+}
+
+:root:is([data-motion='showy'], [data-motion='calm']) .tabs:has(.tab.active)::after {
+  content: '';
+  position: absolute;
+  position-anchor: --active-tab;
+  top: 0;
+  left: anchor(left);
+  width: anchor-size(width);
+  height: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  transition:
+    left 140ms ease-out,
+    width 140ms ease-out;
+}
+
+:root[data-motion='showy'] .tabs:has(.tab.active)::after {
+  height: 2px;
+  box-shadow: 0 0 12px 1px var(--accent);
+  transition:
+    left 420ms var(--spring),
+    width 420ms var(--glide);
+}
+
+:root:is([data-motion='showy'], [data-motion='calm']) :is(.limit-fill, .context-fill) {
+  transition:
+    width 700ms var(--glide),
+    background-color 300ms ease;
+}
+
+:root[data-motion='showy'] :is(.home-card, .tower-card):hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 28%);
+}
+
+/* ---- sessions that are working ---- */
+
+.pulse {
+  flex: none;
+  width: 60px;
+  height: 14px;
+}
+
+.tower-state {
+  display: flex;
+  align-items: end;
+  gap: 14px;
+}
+
+.tower-state .pulse {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* A light behind the card turns, and only its edge can be seen. */
+:root[data-motion='showy'][data-light='on'] .glow {
+  position: relative;
+  overflow: clip;
+  isolation: isolate;
+}
+
+:root[data-motion='showy'][data-light='on'] .glow::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  left: -30%;
+  top: 50%;
+  width: 160%;
+  aspect-ratio: 1;
+  margin-top: -80%;
+  background: conic-gradient(transparent 58%, var(--accent) 88%, var(--bright) 95%, transparent 97%);
+  animation: turn 3.2s linear infinite;
+  animation-delay: var(--phase, 0s);
+}
+
+:root[data-motion='showy'][data-light='on'] .glow::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 1.5px;
+  background: var(--card, var(--terminal));
+}
+
+.home-card {
+  --card: var(--ground);
+}
+
+@keyframes pass {
+  to {
+    transform: translateX(260%);
+  }
+}
+
+:root[data-motion='showy'][data-light='on'] .flow {
+  position: relative;
+  overflow: clip;
+}
+
+:root[data-motion='showy'][data-light='on'] .flow::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 20%, transparent), transparent);
+  transform: translateX(-110%);
+  /* A soft light needs no more than some 30 pictures a second. */
+  animation: pass 2.8s steps(84) infinite;
+  animation-delay: var(--phase, 0s);
+  pointer-events: none;
+}
+
+/* ---- behind the home screen ---- */
+
+.home-scene,
+.home-scene canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The cards let a little of the light through. */
+:root[data-scene='on'] .home-card {
+  --card: color-mix(in srgb, var(--ground) 86%, transparent);
+  background: var(--card);
+}
+
+/* Its light passes below the buttons, not through their words. */
+:root[data-scene='on'] .home-project .button {
+  background: color-mix(in srgb, var(--terminal) 82%, transparent);
+}
+
+:root[data-scene='on'] .home-project .button:hover {
+  background: var(--active);
+}
+
+/* ---- limit rings ---- */
+
+.rings {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding-bottom: 6px;
+}
+
+.ring {
+  position: relative;
+  flex: none;
+  width: 84px;
+}
+
+.ring svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+
+.ring circle {
+  fill: none;
+  stroke-width: 7;
+}
+
+.ring-track {
+  stroke: var(--track);
+}
+
+.ring-track.unknown {
+  stroke: var(--track-dash);
+  stroke-dasharray: 2.4 2.4;
+}
+
+.ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+}
+
+.ring-fill.zero {
+  stroke-linecap: butt;
+}
+
+:root[data-motion='showy'] .ring-fill {
+  transition: stroke-dashoffset 1.2s var(--glide);
+}
+
+.ring-fill.high {
+  stroke: var(--warn);
+}
+
+.ring-fill.full {
+  stroke: var(--danger);
+}
+
+.ring-value {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--bright);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ring-value.full {
+  color: var(--danger);
+}
+
+.ring-value.unknown {
+  color: var(--muted);
+}
+
+.rings dl {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.ring-line {
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ring-line dt {
+  min-width: 5ch;
+  color: var(--muted);
+}
+
+.ring-line dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ring-line.high dd:not(.dim) {
+  color: var(--warn);
+}
+
+.ring-line.full dd:not(.dim) {
+  color: var(--danger);
+}
+
+/* ---- a new theme spreads over the window ---- */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ---- activity map ---- */
+
+dialog.activity {
+  width: min(980px, calc(100vw - 48px));
+}
+
+.activity h3 {
+  margin: 18px 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.activity-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 18px;
+}
+
+.activity-figures dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.activity-figures dd {
+  margin: 0;
+}
+
+.activity-figures strong {
+  color: var(--bright);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-map {
+  display: grid;
+  grid-template: 18px auto / auto minmax(700px, 1fr);
+  gap: 2px 8px;
+  overflow-x: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.activity-months {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(53, minmax(0, 1fr));
+}
+
+.activity-months span {
+  width: 0;
+  white-space: nowrap;
+}
+
+.activity-names {
+  grid-row: 2;
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  line-height: 1.25;
+}
+
+.activity-days {
+  grid-row: 2;
+  display: grid;
+  grid-template: repeat(7, minmax(0, 1fr)) / repeat(53, minmax(0, 1fr));
+  grid-auto-flow: column;
+  gap: 3px;
+  padding: 2px;
+}
+
+.activity-day {
+  aspect-ratio: 1;
+  background: var(--track);
+  transition: background-color 300ms ease;
+}
+
+.activity-day[data-level='1'] {
+  background: color-mix(in srgb, var(--accent) 28%, var(--track));
+}
+
+.activity-day[data-level='2'] {
+  background: color-mix(in srgb, var(--accent) 50%, var(--track));
+}
+
+.activity-day[data-level='3'] {
+  background: color-mix(in srgb, var(--accent) 74%, var(--track));
+}
+
+.activity-day[data-level='4'] {
+  background: var(--accent);
+}
+
+.activity-day.chosen {
+  outline: 2px solid var(--bright);
+  outline-offset: 0;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.1);
+  }
+}
+
+.activity-days.appearing .activity-day {
+  animation: pop 420ms var(--spring) both;
+  animation-delay: var(--wait);
+}
+
+.activity-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.activity-detail {
+  min-height: 1.45em;
+}
+
+.activity-detail strong {
+  font-weight: 600;
+}
+
+.activity-scale {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.activity-scale .activity-day {
+  width: 11px;
+}
+
+.activity-projects {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+dialog .activity-projects button {
+  display: grid;
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) 7ch;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 8px;
+  border-color: transparent;
+}
+
+dialog .activity-projects [aria-pressed='true'] {
+  background: var(--active);
+  border-color: var(--accent);
+}
+
+.activity-projects .dim {
+  text-align: right;
+}
+
+.activity-bar {
+  height: 8px;
+  background: var(--track);
+}
+
+.activity-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+}
+
+/* ---- theme studio ---- */
+
+dialog.theme-studio {
+  width: min(760px, calc(100vw - 48px));
+}
+
+/* The window behind it is the real preview, so it stays bright. */
+dialog.theme-studio::backdrop {
+  background: transparent;
+}
+
+.studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  gap: 0 26px;
+}
+
+.studio .actions {
+  grid-column: 1 / -1;
+}
+
+.studio-slider {
+  display: grid;
+  grid-template-columns: 15ch minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+}
+
+.studio-slider input {
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: none;
+}
+
+.studio-slider input::-webkit-slider-runnable-track {
+  height: 10px;
+  border: 1px solid var(--border);
+  background: var(--track-colors, var(--track));
+}
+
+.studio-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 22px;
+  margin-top: -7px;
+  background: var(--bright);
+  border: 2px solid var(--ground);
+  outline: 1px solid var(--border);
+}
+
+.studio-sample {
+  margin: 14px 0 12px;
+  padding: 12px;
+  background: var(--terminal);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.8;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.studio-tab {
+  margin: -12px -12px 8px;
+  padding: 3px 12px;
+  background: var(--ground);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 2px var(--accent);
+}
+
+.studio-muted {
+  color: var(--muted);
+}
+
+.studio-red {
+  color: var(--danger);
+}
+
+.studio-green {
+  color: var(--plus);
+}
+
+.studio-yellow {
+  color: var(--warn);
+}
+
+.studio-blue {
+  color: var(--accent);
+}
+
+.studio-button {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 2px 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.studio-buttons .with-button {
+  margin-top: 10px;
+}
+
+.swatch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .activity-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

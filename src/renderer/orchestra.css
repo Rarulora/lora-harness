@@ -1,0 +1,993 @@
+/* The orchestra: a calm page to talk to one session that leads the others. */
+
+#orchestra {
+  grid-row: 1;
+  grid-column: 2 / -1;
+  z-index: 7;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  font: 14.5px/1.55 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+}
+
+body.mini > #orchestra {
+  display: none;
+}
+
+#orchestra :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  color: var(--bright);
+}
+
+#orchestra small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+#orchestra .button {
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+#orchestra .button:hover:not(:disabled) {
+  background: var(--active);
+}
+
+#orchestra .button.primary {
+  background: var(--accent);
+}
+
+#orchestra .button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+#orchestra button:disabled {
+  opacity: 0.55;
+}
+
+#orchestra .link {
+  color: var(--accent);
+  text-align: left;
+}
+
+#orchestra .link:hover {
+  text-decoration: underline;
+}
+
+#orchestra :is(input[type='text'], select, textarea) {
+  padding: 7px 10px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.orchestra-head {
+  flex: none;
+  height: var(--bar);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 18px;
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.orchestra-head h1 {
+  max-width: 46ch;
+  font-size: 14px;
+}
+
+.orchestra-head .drag {
+  align-self: stretch;
+}
+
+.orchestra-head .segments {
+  margin-right: 8px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.orchestra-head .segments button {
+  padding: 3px 11px;
+}
+
+.orchestra-head .segments [aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.head-button {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.head-button:hover,
+.head-button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--text);
+}
+
+.orchestra-main {
+  --column: 780px;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 270px;
+}
+
+.orchestra-main > .chat-feed {
+  grid-area: 1 / 1;
+}
+
+.orchestra-write {
+  grid-area: 2 / 1;
+  padding: 8px max(24px, calc(50% - var(--column) / 2)) 18px;
+}
+
+.orchestra-team {
+  grid-area: 1 / 2 / 3 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 14px;
+  overflow: auto;
+  scrollbar-width: none;
+  border-left: 1px solid var(--line);
+}
+
+.orchestra-team h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 2px 4px;
+  font-size: 14px;
+}
+
+.orchestra-stage {
+  display: none;
+}
+
+/* ---- the light that stands for the lead ---- */
+
+.orb {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--bright) 0 10%, var(--accent) 32%, color-mix(in srgb, var(--accent) 20%, transparent) 58%, transparent 71%);
+}
+
+:root[data-tone='light'] .orb {
+  background: radial-gradient(circle, #fff 0 10%, var(--accent) 34%, color-mix(in srgb, var(--accent) 20%, transparent) 58%, transparent 71%);
+}
+
+.orb.small {
+  width: 22px;
+  height: 22px;
+}
+
+@keyframes breathe {
+  to {
+    transform: scale(1.22);
+  }
+}
+
+:root[data-motion='showy'] :is(.orb.busy, .orb.small) {
+  animation: breathe 1.1s ease-in-out infinite alternate;
+  animation-delay: var(--phase, 0s);
+}
+
+/* ---- conversation ---- */
+
+.chat-feed {
+  min-height: 0;
+  overflow: auto;
+  outline: 0;
+  user-select: text;
+  overflow-anchor: none;
+}
+
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px max(24px, calc(50% - var(--column, 780px) / 2)) 10px;
+}
+
+.chat-older {
+  display: block;
+  margin: 12px auto 0;
+  color: var(--accent);
+}
+
+.chat-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-message.user {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 9px 14px;
+  background: var(--active);
+  border-radius: 14px 14px 4px 14px;
+}
+
+.chat-message.sending {
+  opacity: 0.6;
+}
+
+.chat-words {
+  white-space: pre-wrap;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md :is(p, ul, ol, pre, blockquote, .md-table) {
+  margin: 9px 0;
+}
+
+.md h4 {
+  margin: 16px 0 6px;
+  font-size: 15px;
+}
+
+.md :is(ul, ol) {
+  padding-left: 22px;
+}
+
+.md li {
+  margin: 3px 0;
+}
+
+.md code {
+  padding: 1px 5px;
+  background: var(--raised);
+  border-radius: 4px;
+  font: 12.5px var(--mono);
+}
+
+.md pre {
+  padding: 11px 13px;
+  overflow: auto;
+  background: var(--terminal);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+  line-height: 1.5;
+}
+
+.md blockquote,
+.card blockquote {
+  margin: 9px 0;
+  padding: 2px 0 2px 13px;
+  border-left: 2px solid var(--border);
+  color: var(--soft);
+  white-space: pre-wrap;
+}
+
+.md-table {
+  overflow: auto;
+}
+
+.md table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.md :is(td, th) {
+  padding: 5px 12px 5px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.chat-steps {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chat-steps > button:first-child {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.chat-steps > button:hover {
+  color: var(--text);
+}
+
+.chat-step-last {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.75;
+}
+
+.chat-steps ol {
+  margin: 7px 0 0;
+  padding-left: 26px;
+  overflow-wrap: anywhere;
+}
+
+.chat-steps strong {
+  font-weight: 600;
+  color: var(--soft);
+}
+
+.chat-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.chat-picture {
+  min-width: 120px;
+  min-height: 80px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.chat-picture:hover {
+  border-color: var(--accent);
+}
+
+.chat-picture img {
+  display: block;
+  max-width: 260px;
+  max-height: 190px;
+}
+
+dialog.chat-picture-view {
+  width: auto;
+  max-width: calc(100vw - 48px);
+  padding: 14px;
+}
+
+.chat-picture-view img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 150px);
+  cursor: zoom-out;
+}
+
+.chat-busy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 7px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.composer-box:focus-within {
+  border-color: var(--accent);
+}
+
+#orchestra .composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 220px;
+  padding: 6px 8px;
+  resize: none;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  font: inherit;
+}
+
+#orchestra .composer .button {
+  border-radius: 9px;
+}
+
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+
+.composer-files button {
+  padding: 2px 9px;
+  background: var(--active);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+/* ---- cards ---- */
+
+.card:not(.event) {
+  padding: 16px 18px;
+  background: var(--terminal);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.card.open:not(.event) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.card:is(.approval, .action).open {
+  border-color: var(--warn);
+}
+
+.card h3 {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.card-actions [aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  opacity: 1 !important;
+}
+
+.card-words {
+  margin-top: 10px;
+}
+
+.card-words input {
+  width: 100%;
+}
+
+.card-state {
+  margin-top: 10px;
+  color: var(--accent);
+}
+
+.plan-jobs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: job;
+}
+
+.plan-jobs li {
+  counter-increment: job;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.plan-jobs li:first-child {
+  border-top: 0;
+}
+
+.plan-jobs li::before {
+  content: counter(job);
+  color: var(--muted);
+}
+
+.plan-jobs strong,
+.option strong,
+.result-items strong {
+  display: block;
+  font-weight: 600;
+}
+
+#orchestra .plan-who {
+  color: var(--soft);
+  font-size: 13px;
+  text-align: right;
+}
+
+.result-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.result-items li {
+  padding: 8px 0 8px 24px;
+  border-top: 1px solid var(--line);
+  position: relative;
+}
+
+.result-items li::before {
+  content: '✓';
+  position: absolute;
+  left: 2px;
+  color: var(--accent);
+}
+
+.option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--raised);
+}
+
+.option:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+:root[data-motion='showy'] .option:hover:not(:disabled) {
+  transform: translateY(-3px);
+}
+
+#orchestra .option[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  opacity: 1;
+}
+
+.option-preview {
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: #fff;
+}
+
+.option-preview iframe {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 400px;
+  height: 300px;
+  border: 0;
+  transform: scale(var(--scale, 0.5));
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+.option-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.option-words {
+  display: block;
+  padding: 10px 13px 12px;
+}
+
+#orchestra .approval-detail {
+  margin-top: 8px;
+}
+
+.card.event {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.card.event.stuck {
+  padding: 11px 14px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  color: var(--text);
+}
+
+button.event-line:hover {
+  color: var(--accent);
+}
+
+/* ---- team ---- */
+
+.member {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--terminal);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  --card: var(--terminal);
+}
+
+.member.glow::after {
+  border-radius: 9px;
+}
+
+.member:hover,
+.member.active {
+  border-color: var(--accent);
+}
+
+.member.waiting {
+  border-color: var(--warn);
+}
+
+.member-name {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.member-name .mark {
+  flex: none;
+  width: 1.2ch;
+  font-family: var(--mono);
+}
+
+.member-now {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.team-change {
+  padding: 6px 2px;
+  color: var(--accent);
+}
+
+/* ---- stage: one thing at a time ---- */
+
+.stage .orchestra-main {
+  --column: 900px;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  background: radial-gradient(ellipse at 50% -20%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 60%);
+}
+
+.stage .orchestra-main > .chat-feed {
+  display: none;
+}
+
+.stage .orchestra-stage {
+  grid-area: 2 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 24px max(24px, calc(50% - var(--column) / 2));
+  overflow: auto;
+}
+
+.stage .orchestra-stage > :first-child {
+  margin-top: auto;
+}
+
+.stage .orchestra-stage > :last-child {
+  margin-bottom: auto;
+}
+
+.stage-words {
+  max-width: 62ch;
+  font-size: 19px;
+  line-height: 1.45;
+  text-align: center;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.stage .orchestra-stage .card {
+  width: 100%;
+}
+
+.stage .orchestra-write {
+  grid-area: 3 / 1;
+}
+
+.stage .orchestra-team {
+  grid-area: 1 / 1;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  border: 0;
+}
+
+.stage .orchestra-team h3,
+.stage .member :is(.member-now, small) {
+  display: none;
+}
+
+.stage .member {
+  max-width: 230px;
+  padding: 6px 14px;
+  border-radius: 20px;
+}
+
+.stage .member.glow::after {
+  border-radius: 19px;
+}
+
+/* ---- drawer ---- */
+
+.orchestra-drawer {
+  position: absolute;
+  inset: var(--bar) 0 0 auto;
+  z-index: 3;
+  width: min(420px, 100%);
+  padding: 18px 20px;
+  overflow: auto;
+  background: var(--raised);
+  border-left: 1px solid var(--border);
+  box-shadow: -24px 0 60px rgb(0 0 0 / 34%);
+}
+
+:root[data-motion='showy'] .orchestra-drawer {
+  animation: arrive 300ms var(--glide);
+}
+
+.orchestra-drawer h2 {
+  margin: 0 40px 6px 0;
+  font-size: 17px;
+}
+
+.orchestra-drawer > h3 {
+  margin: 22px 0 4px;
+  font-size: 14.5px;
+}
+
+.orchestra-drawer input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.orchestra-drawer .toggle {
+  margin: 9px 0;
+}
+
+.orchestra-drawer .toggle small {
+  display: block;
+}
+
+.drawer-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 18px;
+  color: var(--muted);
+}
+
+.drawer-close:hover {
+  background: var(--active);
+  color: var(--text);
+}
+
+.orchestra-drawer.of-member {
+  --column: 100%;
+  width: min(680px, 100%);
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  gap: 0;
+}
+
+.orchestra-drawer.of-member[hidden] {
+  display: none;
+}
+
+.orchestra-drawer.of-member .chat-feed {
+  flex: 1;
+  margin: 10px -20px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.orchestra-drawer.of-member .chat-list {
+  padding: 18px 20px;
+}
+
+.orchestra-drawer.of-member .composer-box {
+  background: var(--ground);
+}
+
+.drawer-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.log-entry {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.log-entry summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.log-entry summary > * {
+  display: block;
+}
+
+.log-entry pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  background: var(--terminal);
+  border-radius: 8px;
+  font: 12.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.log-entry[open] summary > span {
+  display: none;
+}
+
+/* ---- choosing sessions, and the start ---- */
+
+.picker input[type='text'] {
+  width: 100%;
+  margin: 12px 0 6px;
+}
+
+.pick-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pick-row:hover {
+  background: var(--hover);
+}
+
+.pick-row input {
+  margin: 0;
+}
+
+.pick-row .title,
+.pick-row small {
+  display: block;
+}
+
+.orchestra-start {
+  grid-area: 1 / 1 / 3 / 3;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: max(24px, 7vh) max(24px, calc(50% - 350px)) 24px;
+}
+
+.orchestra-start h2 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.orchestra-start > p {
+  text-align: center;
+  max-width: 58ch;
+}
+
+.orchestra-start .composer,
+.start-team,
+.start-earlier {
+  width: 100%;
+}
+
+.orchestra-start .composer {
+  margin-top: 10px;
+}
+
+.start-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-self: flex-start;
+}
+
+.start-where label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.start-team summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.start-team .pick-list {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.start-earlier h3 {
+  margin: 14px 0 4px;
+  font-size: 14px;
+}
+
+.start-earlier > div {
+  display: flex;
+  border-top: 1px solid var(--line);
+}
+
+.earlier-open {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 4px;
+}
+
+.earlier-open > * {
+  display: block;
+}
+
+.earlier-open:hover {
+  background: var(--hover);
+}
+
+.earlier-remove {
+  width: 34px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.earlier-remove:hover {
+  color: var(--danger);
+}
+
+@media (max-width: 1080px) {
+  .orchestra-main {
+    grid-template-columns: minmax(0, 1fr) 210px;
+  }
+
+  .head-button {
+    padding: 4px 6px;
+  }
+}

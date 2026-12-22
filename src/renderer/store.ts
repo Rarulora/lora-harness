@@ -1,5 +1,6 @@
 import { type MessageKey, type MessageValues, translate } from '../i18n';
-import type { AccountView, AppState, SessionView, TabKind } from '../shared/types';
+import { defaultSettings } from '../shared/settings';
+import type { AccountView, AppState, SessionView, Settings, TabKind } from '../shared/types';
 import { type Layout, emptyLayout } from './layout';
 
 /** One tab of the window. The session behind it can change when the user runs /clear. */
@@ -20,16 +21,21 @@ export const store = {
   app: {
     accounts: [],
     sessions: [],
-    settings: { language: 'en', remoteControl: true, codeMode: false, notifications: true, fontSize: 14, updateChecks: true, claudePath: '', theme: 'night' },
+    settings: defaultSettings,
     claudeFound: true,
     indexing: true,
     version: '',
     windowsBuild: 0,
     update: { status: 'idle', version: null, percent: 0, error: null },
     updatedFrom: null,
+    firstRun: false,
   } as AppState,
   layout: emptyLayout as Layout,
   tabs: new Map<string, UiTab>(),
+  /** What the sidebar shows. */
+  panel: 'sessions' as 'sessions' | 'changes',
+  /** Only the sessions of this account are listed. Null lists all of them. */
+  onlyAccount: null as string | null,
 };
 
 export const t = (key: MessageKey, values?: MessageValues): string => translate(store.app.settings.language, key, values);
@@ -62,7 +68,11 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 let scheduled = false;
 
-export const onRender = (listener: Listener): void => void listeners.add(listener);
+/** Returns a function that stops the calls. */
+export function onRender(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 /** Draws everything once, however many changes happened in this frame. */
 export function render(): void {
@@ -72,6 +82,13 @@ export function render(): void {
     scheduled = false;
     for (const listener of listeners) listener();
   });
+}
+
+/** Changes settings on the screen at once and saves them. */
+export function changeSettings(patch: Partial<Settings>): Promise<void> {
+  store.app.settings = { ...store.app.settings, ...patch };
+  render();
+  return window.lora.updateSettings(patch);
 }
 
 /** Small view preferences that only matter to this window. */

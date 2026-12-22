@@ -1,17 +1,18 @@
 import { folderName, matchesWords } from '../shared/text';
 import type { AccountView, SearchHit, SessionView } from '../shared/types';
 import { accountLabel, accountTag } from './account-label';
-import { addAccount, focusedTab, newSession, openSession, removeAccount, renameAccount, setCodeMode, signIn } from './actions';
-import { settingsDialog } from './dialogs';
+import { accountMenu, filterAccount } from './account-menu';
+import { addAccount, focusedTab, newSession, openSession, setCodeMode, signIn } from './actions';
 import { type Part, drawParts, h, part } from './dom';
 import { beginDrag } from './drag';
 import { ago } from './format';
+import { keysFor, spaced, withKeys } from './keys';
 import { limitBars } from './limit-bars';
-import { type MenuItem, openMenu } from './menu';
+import { openMenu } from './menu';
+import { isPanelShown, showPanel } from './panels';
 import { sessionMenu } from './session-menu';
 import { statusMark } from './status';
 import { accountColor, findAccount, findSession, inMode, onRender, preferences, render, sessionTitle, store, t } from './store';
-import { updateBar } from './update-bar';
 
 const FOLDER_PREVIEW = 5;
 const SEARCH_DELAY_MS = 250;
@@ -19,8 +20,6 @@ const SEARCH_DELAY_MS = 250;
 const collapsed = new Set(preferences.get<string[]>('collapsed', []));
 const expanded = new Set<string>();
 let showArchived = false;
-/** Only the sessions of this account are listed. Null lists all of them. */
-let onlyAccount: string | null = null;
 let query = '';
 let hits = new Map<string, string>();
 let searching = false;
@@ -28,13 +27,15 @@ let searchTimer = 0;
 let pointerDown = false;
 
 const root = document.getElementById('sidebar')!;
+const heading = h('h2');
+/** Says that the list is narrowed to one account, and ends that. */
+const filter = h('button', { className: 'filter', onClick: () => store.onlyAccount && filterAccount(store.onlyAccount) });
 /** The accounts stay in view while the folders scroll. */
 const accountList = h('div', { className: 'accounts' });
 const folderList = h('div', { className: 'folders' });
-const list = h('nav', { id: 'sessions' }, accountList, folderList);
-const footer = h('footer');
-const news = h('div', { id: 'update' });
 const modeSwitch = h('button', { id: 'code-mode', role: 'switch', onClick: () => setCodeMode(!store.app.settings.codeMode) });
+const list = h('nav', { id: 'sessions' }, accountList, modeSwitch, folderList);
+const footer = h('footer');
 const newButton = h('button', { className: 'new-session', onClick: () => void newSession() });
 const search = h('input', {
   type: 'search',
@@ -75,7 +76,7 @@ function toggle(id: string): void {
   render();
 }
 
-const listed = (session: SessionView): boolean => inMode(session) && (onlyAccount === null || session.accountId === onlyAccount);
+const listed = (session: SessionView): boolean => inMode(session) && (store.onlyAccount === null || session.accountId === store.onlyAccount);
 
 function visibleSessions(): SessionView[] {
   const sessions = store.app.sessions.filter(listed).sort((a, b) => b.lastActivity - a.lastActivity);
@@ -83,18 +84,6 @@ function visibleSessions(): SessionView[] {
   return sessions.filter(
     (session) => hits.has(session.key) || matchesWords(query, [session.title, session.cwd, session.branch, findAccount(session.accountId)?.name ?? '']),
   );
-}
-
-function accountMenu(account: AccountView): (MenuItem | null)[] {
-  return [
-    { label: t('account.newSession'), disabled: !account.signedIn, run: () => void newSession({ accountId: account.id }) },
-    { label: t('account.refresh'), disabled: !account.signedIn, run: () => void window.lora.refreshLimits(account.id) },
-    null,
-    { label: t(account.signedIn ? 'account.signInAgain' : 'account.signIn'), run: () => void signIn(account.id) },
-    { label: t('account.rename'), run: () => void renameAccount(account.id) },
-    null,
-    { label: t('account.remove'), danger: true, run: () => void removeAccount(account.id) },
-  ];
 }
 
 function sessionRow(session: SessionView, now: number, withFolder = false): Part {
@@ -110,7 +99,7 @@ function sessionRow(session: SessionView, now: number, withFolder = false): Part
     build: () =>
       h(
         'div',
-        { className: `session${active ? ' active' : ''}${unread ? ' unread' : ''}`, data: { key } },
+        { className: `session${active ? ' active' : ''}${unread ? ' unread' : ''}${status === 'running' ? ' flow' : ''}`, data: { key } },
         h(
           'button',
           { className: 'session-open', data: { action: 'open', focus: key }, title: `${title}\n${cwd}` },
@@ -142,7 +131,7 @@ const sections = new Map<string, HTMLElement>();
 function section(key: string, rows: Part[]): Part {
   let element = sections.get(key);
   if (!element) sections.set(key, (element = h('section', { className: 'folder' })));
-  drawParts(element, rows);
+  drawParts(element, rows, true);
   return { key, sign: '', build: () => element };
 }
 
@@ -176,10 +165,10 @@ function folderGroup(id: string, cwd: string, sessions: SessionView[], now: numb
 }
 
 function accountRow(account: AccountView, now: number): HTMLElement {
-  const only = onlyAccount === account.id;
+  const only = store.onlyAccount === account.id;
   return h(
     'section',
-    { className: `account${onlyAccount !== null && !only ? ' aside' : ''}`, data: { account: account.id }, style: `--tag:${accountColor(account.id)}` },
+    { className: `account${store.onlyAccount !== null && !only ? ' aside' : ''}`, data: { account: account.id }, style: `--tag:${accountColor(account.id)}` },
     h(
       'div',
       { className: 'account-head' },
@@ -203,22 +192,25 @@ function accountRow(account: AccountView, now: number): HTMLElement {
 
 /** The folders of all accounts in one list, the most recently used first. */
 function folderGroups(sessions: SessionView[], now: number): Part[] {
+  const parts = store.app.settings.sidebarParts.map(({ id, visible }) => (visible ? id : ''));
   const pinned: SessionView[] = [];
   const folders = new Map<string, { cwd: string; sessions: SessionView[] }>();
   for (const session of sessions) {
-    if (session.pinned && !query) {
+    if (session.pinned && !query && parts.includes('pinned')) {
       pinned.push(session);
       continue;
     }
-    const id = folderId(session.cwd);
-    const folder = folders.get(id) ?? { cwd: session.cwd, sessions: [] };
+    const id = folderId(session.project);
+    const folder = folders.get(id) ?? { cwd: session.project, sessions: [] };
     folder.sessions.push(session);
     folders.set(id, folder);
   }
   const groups = [...folders].map(([id, folder]) => folderGroup(id, folder.cwd, folder.sessions, now));
   if (pinned.length) {
     const head = h('div', { className: 'folder-head' }, h('span', { className: 'chevron' }, '★'), h('span', { className: 'folder-name' }, t('sidebar.pinned')));
-    groups.unshift(section('pinned', [part('head', head), ...pinned.map((session) => sessionRow(session, now, true))]));
+    const own = section('pinned', [part('head', head), ...pinned.map((session) => sessionRow(session, now, true))]);
+    if (parts.indexOf('pinned') < parts.indexOf('folders')) groups.unshift(own);
+    else groups.push(own);
   }
   const listed = new Set(groups.map(({ key }) => key));
   for (const key of sections.keys()) if (!listed.has(key)) sections.delete(key);
@@ -230,8 +222,12 @@ function draw(): void {
   if (pointerDown) return;
   const { accounts } = store.app;
   const now = Date.now();
-  const { codeMode } = store.app.settings;
-  if (!findAccount(onlyAccount ?? '')) onlyAccount = null;
+  const { codeMode, sidebarParts } = store.app.settings;
+  if (!findAccount(store.onlyAccount ?? '')) store.onlyAccount = null;
+  for (const element of [newButton, searchRow, list, footer, head]) element.hidden = !isPanelShown('sessions');
+  const place = (id: string) => sidebarParts.findIndex((candidate) => candidate.id === id);
+  const isOn = (id: string) => sidebarParts[place(id)]?.visible ?? true;
+  for (const [id, element] of [['accounts', accountList], ['codeMode', modeSwitch], ['folders', folderList]] as const) element.style.order = String(place(id));
   const sessions = visibleSessions();
 
   const messages: string[] = [];
@@ -242,19 +238,25 @@ function draw(): void {
     messages.push(t(store.app.indexing ? 'sidebar.indexing' : codeMode ? 'sidebar.noCodeSessions' : 'sidebar.noSessions'));
   }
 
-  accountList.hidden = Boolean(query) || !accounts.length;
+  accountList.classList.toggle('below', place('accounts') > place('folders'));
+  accountList.hidden = Boolean(query) || !accounts.length || !isOn('accounts');
+  // Without the switch nobody could tell why the other sessions are gone.
+  modeSwitch.hidden = !isOn('codeMode') && !codeMode;
+  heading.textContent = t('sidebar.sessions');
+  const only = findAccount(store.onlyAccount ?? '');
+  filter.hidden = !only || !accountList.hidden;
+  if (only) filter.replaceChildren(t('sidebar.only', { account: only.name }), h('span', {}, ' ×'));
   drawParts(accountList, accounts.map((account) => part(account.id, accountRow(account, now))));
-  drawParts(folderList, [...messages.map((message, index) => part(`message:${index}`, h('p', { className: 'empty' }, message))), ...folderGroups(sessions, now)]);
+  drawParts(folderList, [...messages.map((message, index) => part(`message:${index}`, h('p', { className: 'empty' }, message))), ...folderGroups(sessions, now)], true);
 
   drawParts(newButton, [
     part('plus', h('span', { className: 'plus' }, '+')),
     part('label', h('span', {}, t('sidebar.newSession'))),
-    part('keys', h('kbd', {}, 'Ctrl T')),
+    part('keys', h('kbd', {}, spaced(keysFor('newSession')))),
   ]);
   drawParts(modeSwitch, [part('switch', h('span', { className: 'switch' })), part('label', h('span', {}, t('sidebar.codeMode')))]);
   modeSwitch.setAttribute('aria-checked', String(codeMode));
-  modeSwitch.title = t('settings.codeModeHint');
-  drawParts(news, updateBar().map((element, index) => part(String(index), element)));
+  modeSwitch.title = withKeys(t('settings.codeModeHint'), 'codeMode');
   search.placeholder = t('sidebar.search');
   search.setAttribute('aria-label', t('sidebar.search'));
   drawFooter(store.app.sessions.filter((session) => session.archived && listed(session)).length);
@@ -268,7 +270,6 @@ function toggleArchived(): void {
 function drawFooter(archived: number): void {
   const buttons = [
     part('add', h('button', { onClick: () => void addAccount() }, `+ ${t('sidebar.addAccount')}`)),
-    part('settings', h('button', { onClick: () => void settingsDialog() }, t('sidebar.settings'))),
   ];
   if (archived || showArchived) {
     const label = t(showArchived ? 'sidebar.hideArchived' : 'sidebar.showArchived', { count: archived });
@@ -300,11 +301,10 @@ function onClick(event: MouseEvent): void {
       toggle(target.dataset.id!);
       break;
     case 'only-account':
-      onlyAccount = account && onlyAccount !== account.id ? account.id : null;
-      render();
+      if (account) filterAccount(account.id);
       break;
     case 'new-here':
-      void newSession({ accountId: onlyAccount ?? undefined, cwd: target.dataset.cwd });
+      void newSession({ accountId: store.onlyAccount ?? undefined, cwd: target.dataset.cwd });
       break;
     case 'expand':
       if (!expanded.delete(target.dataset.id!)) expanded.add(target.dataset.id!);
@@ -331,13 +331,20 @@ function moveFocus(event: KeyboardEvent): void {
   else stops[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
 }
 
+const head = h('div', { className: 'panel-head' }, heading);
+const searchRow = h('div', { className: 'search-row' }, search, filter);
+
 export const focusSearch = (): void => {
-  search.focus();
-  search.select();
+  showPanel('sessions');
+  // It can only take the focus once the sidebar is there again.
+  setTimeout(() => {
+    search.focus();
+    search.select();
+  });
 };
 
 export function mountSidebar(): void {
-  root.append(h('div', { className: 'brand' }, h('span', { className: 'prompt' }, '›_'), 'lora harness'), modeSwitch, newButton, search, list, news, footer);
+  root.append(head, newButton, searchRow, list, footer);
   list.addEventListener('click', onClick);
   list.addEventListener('contextmenu', onContextMenu);
   list.addEventListener('keydown', moveFocus);
@@ -361,16 +368,18 @@ export function mountSidebar(): void {
 
   const resizer = document.getElementById('sidebar-resizer')!;
   const setWidth = (width: number) => document.body.style.setProperty('--sidebar', `${Math.min(560, Math.max(220, width))}px`);
-  setWidth(preferences.get('sidebarWidth', 312));
+  setWidth(preferences.get('sidebarWidth', 290));
   resizer.addEventListener('pointerdown', (event) => {
     resizer.setPointerCapture(event.pointerId);
-    const move = (moved: PointerEvent) => setWidth(moved.clientX);
+    const widthAt = ({ clientX }: PointerEvent) =>
+      store.app.settings.sidebar === 'right' ? innerWidth - clientX : clientX - document.getElementById('rail')!.offsetWidth;
+    const move = (moved: PointerEvent) => setWidth(widthAt(moved));
     resizer.addEventListener('pointermove', move);
     resizer.addEventListener(
       'pointerup',
       (up) => {
         resizer.removeEventListener('pointermove', move);
-        preferences.set('sidebarWidth', up.clientX);
+        preferences.set('sidebarWidth', widthAt(up));
       },
       { once: true },
     );

@@ -14,4 +14,5 @@ await Promise.all([
   build({ ...node, entryPoints: ['src/main/sessions/search-worker.ts'], outfile: 'dist/search-worker.js' }),
   build({ ...common, platform: 'browser', format: 'iife', target: 'chrome130', entryPoints: ['src/renderer/main.ts'], outfile: 'dist/renderer.js' }),
   cp('src/renderer/index.html', 'dist/index.html'),
+  cp('build/icon.png', 'dist/icon.png'),
 ]);
