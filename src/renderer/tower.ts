@@ -1,12 +1,12 @@
 import { accountTag } from './account-label';
-import { focusTerminal, showTab, views } from './actions';
+import { focusTerminal, showTab, views, watches } from './actions';
 import { approvalActions, approvalDetail } from './approvals';
 import { contextMeter } from './context-meter';
 import { type Part, drawParts, h } from './dom';
 import { enterCards } from './motion';
 import { pulseLine } from './pulse';
 import { statusMark } from './status';
-import { type UiTab, findSession, onRender, render, store, t, tabTitle } from './store';
+import { type UiTab, findSession, hasEnded, onRender, render, store, t, tabTitle } from './store';
 
 const LINES = 9;
 const REFRESH_MS = 1_000;
@@ -59,8 +59,8 @@ function go(tabId: string): void {
 
 function card(tab: UiTab): Part {
   const session = findSession(tab.sessionKey);
-  const lines = views.get(tab.id)?.lastLines(LINES) ?? [];
-  const state = tab.exited ? 'ended' : (session?.status ?? 'done');
+  const lines = views.get(tab.id)?.lastLines(LINES) ?? watches.get(tab.id)?.lastWords?.text.split('\n').slice(-LINES) ?? [];
+  const state = hasEnded(tab) ? 'ended' : (session?.status ?? 'done');
   const title = tabTitle(tab);
   return {
     key: tab.id,
@@ -82,9 +82,9 @@ function card(tab: UiTab): Part {
         },
         h('div', { className: 'tower-card-head' }, statusMark(session), h('span', { className: 'title' }, title), accountTag(tab.accountId), contextMeter(session)),
         h('pre', { className: 'tower-lines' }, lines.length ? lines.join('\n') : t('tower.noOutput')),
-        session?.approval && !tab.exited
+        session?.approval && !hasEnded(tab)
           ? h('div', { className: 'tower-approval' }, approvalDetail(session), approvalActions(session, closeTower))
-          : h('div', { className: 'tower-state' }, h('span', {}, tab.exited ? t('tab.ended') : t(`session.${session?.status ?? 'done'}`)), state === 'running' && pulseLine(tab.id)),
+          : h('div', { className: 'tower-state' }, h('span', {}, hasEnded(tab) ? t('tab.ended') : t(`session.${session?.status ?? 'done'}`)), state === 'running' && pulseLine(tab.id)),
       ),
   };
 }
@@ -92,9 +92,9 @@ function card(tab: UiTab): Part {
 function draw(): void {
   if (!open || pressed) return;
   const tabs = store.layout.tabs.map((id) => store.tabs.get(id)).filter((tab) => tab !== undefined);
-  const rank = (tab: UiTab) => (tab.exited ? 3 : ORDER[findSession(tab.sessionKey)?.status ?? 'done']);
+  const rank = (tab: UiTab) => (hasEnded(tab) ? 3 : ORDER[findSession(tab.sessionKey)?.status ?? 'done']);
   const sorted = tabs.map((tab, index) => ({ tab, index })).sort((a, b) => rank(a.tab) - rank(b.tab) || a.index - b.index);
-  const count = (status: 'waiting' | 'running') => tabs.filter((tab) => !tab.exited && findSession(tab.sessionKey)?.status === status).length;
+  const count = (status: 'waiting' | 'running') => tabs.filter((tab) => !hasEnded(tab) && findSession(tab.sessionKey)?.status === status).length;
   heading.textContent = t('tower.title');
   summary.textContent = t('tower.summary', { count: tabs.length, waiting: count('waiting'), running: count('running') });
   closeButton.title = t('tower.close');

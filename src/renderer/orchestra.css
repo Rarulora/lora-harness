@@ -194,6 +194,11 @@ body.mini > #orchestra {
   overflow-anchor: none;
 }
 
+.pane-body > .chat-feed {
+  position: absolute;
+  inset: 0;
+}
+
 .chat-list {
   display: flex;
   flex-direction: column;

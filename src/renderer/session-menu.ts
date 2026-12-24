@@ -12,6 +12,7 @@ import {
   resumeTab,
   setArchived,
   showTab,
+  watchSession,
 } from './actions';
 import { exportSession } from './export';
 import { hidePane, paneTabs, toggleZoom, visibleTabs } from './layout';
@@ -43,6 +44,7 @@ export function sessionMenu(session: SessionView): (MenuItem | null)[] {
   return [
     { label: t('session.open'), run: () => void openSession(key) },
     { label: t('session.openSide'), run: () => void openSession(key, 'beside') },
+    ...(session.live && !session.tabId ? [{ label: t('watch.here'), run: () => watchSession(key) }] : []),
     null,
     ...common(session),
     null,

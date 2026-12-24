@@ -1,18 +1,25 @@
 import type { OpenTabRequest, SessionView } from '../shared/types';
-import { addAccountDialog, confirmDialog, confirmOpenLive, newSessionDialog, promptDialog } from './dialogs';
+import type { ChatView } from './chat-view';
+import { addAccountDialog, askOpenLive, confirmDialog, newSessionDialog, promptDialog } from './dialogs';
 import { type Placement, activeTab, place, removeTab, replaceTab, selectTab } from './layout';
 import { type UiTab, changeSettings, findAccount, findSession, render, sessionTitle, store, t, tabTitle } from './store';
 import { TerminalView } from './terminal-view';
 import { toast } from './toast';
 
 export const views = new Map<string, TerminalView>();
+/** The conversations of the tabs that only watch. */
+export const watches = new Map<string, ChatView>();
 
 export const focusedTab = (): UiTab | undefined => store.tabs.get(activeTab(store.layout) ?? '');
 
 /** Draws, then puts the keyboard into the focused terminal. */
 export function focusTerminal(): void {
   render();
-  setTimeout(() => views.get(activeTab(store.layout) ?? '')?.focus());
+  setTimeout(() => {
+    const id = activeTab(store.layout) ?? '';
+    views.get(id)?.focus();
+    watches.get(id)?.element.focus();
+  });
 }
 
 /** A terminal comes to the front, so whatever covers the terminals goes away. */
@@ -50,7 +57,7 @@ async function launch(
   uncover();
   const tabId = crypto.randomUUID();
   const { accountId, kind, sessionId } = request;
-  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, restored: false, cwd: request.cwd };
+  const tab: UiTab = { id: tabId, accountId, kind, sessionKey: sessionId ? `${accountId}:${sessionId}` : null, exited: false, restored: false, watching: false, cwd: request.cwd };
   const before = store.layout;
   store.tabs.set(tabId, tab);
   addView(tabId);
@@ -91,12 +98,35 @@ export async function openSession(key: string, placement: Placement = 'tab'): Pr
   if (session.tabId) return adopt(session, session.tabId, placement);
   const opening = [...store.tabs.values()].find((tab) => tab.sessionKey === key);
   if (opening && !opening.exited) return showTab(opening.id, placement);
-  if (session.live && !(await confirmOpenLive(session))) return;
+  if (session.live) {
+    if (opening?.watching) return showTab(opening.id, placement);
+    const choice = await askOpenLive(session);
+    if (choice === 'watch') return watchSession(key, placement);
+    if (choice === null) return;
+  }
   if (opening && placement !== 'tab') store.layout = place(store.layout, opening.id, placement);
   await launch(
     { accountId: session.accountId, kind: 'session', sessionId: session.id },
     { placement, ...(opening && { reuse: opening }) },
   );
+}
+
+/** Shows the conversation of a session that runs in another program. Nothing is started, and nothing can be written to it. */
+export function watchSession(key: string, placement: Placement = 'tab'): void {
+  const session = findSession(key);
+  if (!session) return;
+  let tab = [...store.tabs.values()].find((candidate) => candidate.sessionKey === key);
+  if (!tab) {
+    tab = { id: crypto.randomUUID(), accountId: session.accountId, kind: 'session', sessionKey: key, exited: true, restored: false, watching: true, cwd: session.cwd };
+    store.tabs.set(tab.id, tab);
+  } else if (tab.exited) {
+    tab.restored = false;
+    tab.watching = true;
+    // What its own terminal showed last is older than the conversation.
+    views.get(tab.id)?.dispose();
+    views.delete(tab.id);
+  }
+  showTab(tab.id, placement);
 }
 
 /** The session runs without a terminal in this window, for an orchestra. It gets one that shows what it has written so far. */
@@ -105,7 +135,7 @@ async function adopt(session: SessionView, tabId: string, placement: Placement):
   const { key, accountId, cwd } = session;
   // A tab from an earlier run may still stand for it.
   const old = [...store.tabs.values()].find((tab) => tab.sessionKey === key);
-  store.tabs.set(tabId, { id: tabId, accountId, kind: 'session', sessionKey: key, exited: false, restored: false, cwd });
+  store.tabs.set(tabId, { id: tabId, accountId, kind: 'session', sessionKey: key, exited: false, restored: false, watching: false, cwd });
   addView(tabId);
   if (old) {
     store.layout = replaceTab(store.layout, old.id, tabId);
@@ -179,7 +209,11 @@ export async function resumeTab(tab: UiTab): Promise<void> {
     return launch({ accountId: tab.accountId, kind: 'session', cwd: tab.cwd }, { reuse: tab });
   }
   // Right after a session ends here it can still look open, so only ask about tabs from an earlier run.
-  if (tab.restored && session.live && !(await confirmOpenLive(session))) return;
+  if ((tab.restored || tab.watching) && session.live) {
+    const choice = await askOpenLive(session, !tab.watching);
+    if (choice === 'watch') return watchSession(session.key);
+    if (choice === null) return;
+  }
   await launch({ accountId: session.accountId, kind: 'session', sessionId: session.id }, { reuse: tab });
 }
 
@@ -193,7 +227,7 @@ export async function resumeAll(): Promise<void> {
 /** Forgets tabs of the last run whose session is gone. */
 export function dropMissingTabs(): void {
   for (const tab of [...store.tabs.values()]) {
-    if (!tab.restored || (findSession(tab.sessionKey) && findAccount(tab.accountId))) continue;
+    if (!(tab.restored || tab.watching) || (findSession(tab.sessionKey) && findAccount(tab.accountId))) continue;
     store.layout = removeTab(store.layout, tab.id);
     dropTab(tab.id);
   }
@@ -230,6 +264,8 @@ export async function planContinue(tabId: string, on: boolean): Promise<void> {
 function dropTab(tabId: string): void {
   views.get(tabId)?.dispose();
   views.delete(tabId);
+  watches.get(tabId)?.dispose();
+  watches.delete(tabId);
   store.tabs.delete(tabId);
 }
 

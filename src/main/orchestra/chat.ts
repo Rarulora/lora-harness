@@ -19,6 +19,8 @@ interface Conversation {
   start: number;
   end: number;
   items: ChatItem[];
+  /** The user went back to older messages, so nothing is dropped any more. */
+  back?: boolean;
 }
 
 type Record_ = Record<string, unknown>;
@@ -171,8 +173,16 @@ export class ChatReader {
         if (size > conversation.end) {
           const added = await chunk(conversation.end, size);
           conversation.end = added.end;
-          if (added.items.length) conversation.items = [...conversation.items, ...added.items].slice(-MAX_ITEMS);
+          if (added.items.length) conversation.items = [...conversation.items, ...added.items];
+          const oldest = conversation.back ? undefined : conversation.items.at(-MAX_ITEMS);
+          if (oldest && conversation.items.length > MAX_ITEMS) {
+            // Cut where a line starts, so that reading back finds the dropped messages again.
+            const cut = Number.parseInt(oldest.id, 10);
+            conversation.items = conversation.items.filter((item) => Number.parseInt(item.id, 10) >= cut);
+            conversation.start = cut;
+          }
         }
+        if (back) conversation.back = true;
         if (back && conversation.start > 0) {
           const { start, items } = conversation;
           const from = Math.max(0, start - CHUNK);

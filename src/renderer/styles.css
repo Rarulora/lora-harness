@@ -1067,6 +1067,10 @@ body.sidebar-right:not(.sidebar-hidden) #tabbar {
 
 /* ---- menus, dialogs, toasts ---- */
 
+dialog > p + p {
+  margin-top: 10px;
+}
+
 .menu {
   position: fixed;
   z-index: 20;

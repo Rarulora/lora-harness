@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.5.1",
+    "date": "2026-12-24",
+    "en": [
+      "Watch sessions that run in another terminal: click one and choose “Watch here”. You read the whole conversation as it grows, without starting a second copy or writing anything to it. When it is closed there, you can continue it in the same tab.",
+      "Long conversations in the orchestra no longer lose their older messages while new ones arrive."
+    ],
+    "tr": [
+      "Başka bir terminalde çalışan oturumları izle: oturuma tıkla ve “Buradan izle”yi seç. İkinci bir kopya açılmadan ve sohbete bir şey yazılmadan bütün konuşmayı canlı okursun. Orada kapanınca aynı sekmede devam edebilirsin.",
+      "Orkestradaki uzun sohbetlerde yeni mesaj geldikçe eski mesajlar artık kaybolmuyor."
+    ]
+  },
+  {
     "version": "0.5.0",
     "date": "2026-12-22",
     "en": [

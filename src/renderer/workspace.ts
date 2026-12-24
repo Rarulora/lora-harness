@@ -1,7 +1,8 @@
 import { accountTag } from './account-label';
 import { isLimitReached, suggestAccount } from '../shared/limits';
-import { closeTab, focusTerminal, handoffSession, newSession, planContinue, resumeAll, resumeTab, showTab, views } from './actions';
+import { closeTab, focusTerminal, handoffSession, newSession, planContinue, resumeAll, resumeTab, showTab, views, watches } from './actions';
 import { toggleInbox, waitingApprovals } from './approvals';
+import { ChatView } from './chat-view';
 import { contextMeter } from './context-meter';
 import { type Part, drawParts, h, part } from './dom';
 import { beginDrag } from './drag';
@@ -172,6 +173,16 @@ function revealActiveTab(): void {
 function notice(tabId: string): HTMLElement {
   const tab = store.tabs.get(tabId)!;
   const close = h('button', { onClick: () => void closeTab(tabId) }, t('common.close'));
+  if (tab.watching) {
+    const live = findSession(tab.sessionKey)?.live;
+    return h(
+      'div',
+      { className: 'ended watching' },
+      h('span', {}, t(live ? 'watch.live' : 'watch.ended')),
+      h('button', { disabled: store.app.indexing, onClick: () => void resumeTab(tab) }, t(live ? 'session.liveConfirm' : 'tab.resume')),
+      close,
+    );
+  }
   if (tab.restored) {
     const resume = h('button', { disabled: store.app.indexing, onClick: () => void resumeTab(tab) }, t('tab.resume'));
     return h('div', { className: 'paused' }, h('p', {}, tabTitle(tab)), h('div', { className: 'ended' }, resume, close));
@@ -190,7 +201,7 @@ function limitStrip(tab: UiTab): HTMLElement | null {
   const key = tab.sessionKey;
   const account = findAccount(tab.accountId);
   const now = Date.now();
-  if (tab.kind !== 'session' || tab.restored || !key || !account) return null;
+  if (tab.kind !== 'session' || tab.restored || tab.watching || !key || !account) return null;
   const planned = findSession(key)?.continuesAt ?? null;
   if (planned === null && !isLimitReached(account.limits, now)) return null;
   const other = suggestAccount(store.app.accounts, account.id, now);
@@ -291,6 +302,14 @@ function drawPanes(): void {
     drawHead(id, head);
     const view = views.get(id);
     if (view && view.element.parentElement !== body) view.attach(body);
+    if (tab.watching && tab.sessionKey) {
+      let watch = watches.get(id);
+      if (!watch) {
+        watches.set(id, (watch = new ChatView(tab.sessionKey, 'all')));
+        watch.start();
+      }
+      if (watch.element.parentElement !== body) body.replaceChildren(watch.element);
+    }
     const messages = [limitStrip(tab), tab.exited ? notice(id) : null].filter((message) => message !== null);
     if (messages.map((message) => message.outerHTML).join('') !== pane.notice.innerHTML) pane.notice.replaceChildren(...messages);
     pane.notice.classList.toggle('full', tab.restored);

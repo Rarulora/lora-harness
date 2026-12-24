@@ -6,7 +6,7 @@ import { type Part, drawParts, h } from './dom';
 import { withKeys } from './keys';
 import { limitBars } from './limit-bars';
 import { statusMark } from './status';
-import { type UiTab, accountColor, findSession, onRender, render, store, t, tabTitle } from './store';
+import { type UiTab, accountColor, findSession, hasEnded, onRender, render, store, t, tabTitle } from './store';
 
 let mini = false;
 const counts = h('span', { className: 'mini-counts' });
@@ -32,13 +32,13 @@ function row(tab: UiTab): Part {
   const title = tabTitle(tab);
   return {
     key: tab.id,
-    sign: JSON.stringify([title, tab.exited, session?.status, session?.unread, session?.context, session?.approval, store.app.settings.language]),
+    sign: JSON.stringify([title, hasEnded(tab), session?.status, session?.unread, session?.context, session?.approval, store.app.settings.language]),
     build: () =>
       h(
         'div',
-        { className: `mini-row${tab.exited ? ' ended' : session?.status === 'running' ? ' flow' : ''}`, onClick: leave(tab.id) },
+        { className: `mini-row${hasEnded(tab) ? ' ended' : session?.status === 'running' ? ' flow' : ''}`, onClick: leave(tab.id) },
         h('div', { className: 'mini-row-head' }, statusMark(session), h('span', { className: 'title' }, title), accountTag(tab.accountId), contextMeter(session)),
-        session?.approval && !tab.exited && h('div', { className: 'mini-approval' }, approvalDetail(session), approvalActions(session, () => void toggleMini())),
+        session?.approval && !hasEnded(tab) && h('div', { className: 'mini-approval' }, approvalDetail(session), approvalActions(session, () => void toggleMini())),
       ),
   };
 }
@@ -47,7 +47,7 @@ function draw(): void {
   if (!mini) return;
   const now = Date.now();
   const tabs = store.layout.tabs.map((id) => store.tabs.get(id)).filter((tab) => tab !== undefined);
-  const count = (status: 'waiting' | 'running') => tabs.filter((tab) => !tab.exited && findSession(tab.sessionKey)?.status === status).length;
+  const count = (status: 'waiting' | 'running') => tabs.filter((tab) => !hasEnded(tab) && findSession(tab.sessionKey)?.status === status).length;
   counts.textContent = t('tower.summary', { count: tabs.length, waiting: count('waiting'), running: count('running') });
   back.title = withKeys(t('mini.back'), 'mini');
   back.setAttribute('aria-label', t('mini.back'));

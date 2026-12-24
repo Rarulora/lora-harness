@@ -12,6 +12,7 @@ A desktop terminal for running Claude Code on Windows: the real Claude Code in t
 - Shows the 5-hour and weekly limits of every account, and suggests another account when one is full.
 - Shows how full the context window of each open terminal is, as Claude Code reports it after every answer. It turns yellow at 75% and red at 90%.
 - Lists the sessions of all accounts by folder with their account, branch, last activity and status, and searches inside conversations. Click an account to see only its sessions.
+- Watches sessions that run in another terminal: click one and choose “Watch here” to read the whole conversation live. No second copy is started and nothing is written to it.
 - Shows as many terminals at once as you like. Drag a title to arrange them, drag the lines to resize them, double-click a title to fill the window and again to go back. The arrangement returns after a restart.
 - Sessions can be renamed, pinned, archived and deleted (to the Recycle Bin).
 - Has a switch for [Code Mode](https://code.claude.com/docs/en/code-mode), an experimental feature of Claude Code. While it is on, the list shows only Code Mode sessions and new sessions start in Code Mode.
@@ -105,6 +106,8 @@ Lora Harness, Windows'ta Claude Code kullanmak için bir masaüstü terminalidir
 **Limitler nereden okunur:** Açık oturumlarda Claude Code'un durum satırına verdiği `rate_limits` bilgisinden, diğer hesaplarda yaklaşık beş dakikada bir çalışan ve token harcamayan `/usage` komutundan. Tahmin yapılmaz; okunamayan değer "bilinmiyor" görünür.
 
 **Context window:** Açık her terminalin sekmesinde ve başlığında context doluluğu görünür. Değer Claude Code'dan gelir ve her yanıttan sonra güncellenir.
+
+**Başka penceredeki oturumlar:** Uygulama dışında çalışan bir oturuma tıklayıp "Buradan izle"yi seç; bütün sohbeti canlı okursun. İkinci bir kopya açılmaz, sohbete bir şey yazılmaz.
 
 **Code mode:** Anahtar açıkken yalnızca code mode oturumları listelenir ve yeni oturumlar code mode ile açılır. Claude Code'un deneysel bir özelliğidir.
 

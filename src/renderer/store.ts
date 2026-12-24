@@ -13,6 +13,8 @@ export interface UiTab {
   exited: boolean;
   /** It comes from the last run of the app and has not been started again. */
   restored: boolean;
+  /** The session runs in another program. This tab only shows its conversation and has no process of its own. */
+  watching: boolean;
   /** The folder a new session was started in. */
   cwd: string | undefined;
 }
@@ -63,6 +65,9 @@ export function tabTitle(tab: UiTab): string {
   if (tab.kind === 'login') return t('tab.signIn', { account: findAccount(tab.accountId)?.name ?? '' });
   return sessionTitle(findSession(tab.sessionKey));
 }
+
+/** Nothing runs behind this tab, neither here nor in the program it watches. */
+export const hasEnded = (tab: UiTab): boolean => tab.exited && !(tab.watching && findSession(tab.sessionKey)?.live);
 
 type Listener = () => void;
 const listeners = new Set<Listener>();

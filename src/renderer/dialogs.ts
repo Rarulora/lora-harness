@@ -40,7 +40,7 @@ export function modal<T>(title: string, build: (close: (value: T | null) => void
 
 export const isDialogOpen = (): boolean => document.querySelector('dialog[open]') !== null;
 
-const actions = (...buttons: Node[]) => h('div', { className: 'actions' }, ...buttons);
+const actions = (...buttons: (Node | false)[]) => h('div', { className: 'actions' }, ...buttons);
 const cancelButton = (close: (value: null) => void, focus = false) =>
   h('button', { type: 'button', autofocus: focus, onClick: () => close(null) }, t('common.cancel'));
 
@@ -317,8 +317,17 @@ export function newSessionDialog(initial: { accountId?: string | undefined; cwd?
   );
 }
 
-export const confirmOpenLive = (session: SessionView): Promise<boolean> =>
-  confirmDialog(t('session.liveTitle'), t('session.liveBody', { title: sessionTitle(session) }), t('session.liveConfirm'));
+/** What to do with a session that runs in another program. Null when the user changed their mind. */
+export const askOpenLive = (session: SessionView, canWatch = true): Promise<'open' | 'watch' | null> =>
+  modal<'open' | 'watch'>(t('session.liveTitle'), (close) => [
+    h('p', {}, t('session.liveBody', { title: sessionTitle(session) })),
+    canWatch && h('p', {}, t('watch.hint')),
+    actions(
+      cancelButton(close, !canWatch),
+      h('button', { type: 'button', className: 'danger', onClick: () => close('open') }, t('session.liveConfirm')),
+      canWatch && h('button', { type: 'button', className: 'primary', autofocus: true, onClick: () => close('watch') }, t('watch.here')),
+    ),
+  ].filter((node) => node !== false));
 
 /** Lists what changed since a version, or in every version. */
 export async function whatsNewDialog(since: string | null = null): Promise<void> {
